@@ -1,4 +1,4 @@
-```python
+
 """KrishiAI FastAPI Application Entrypoint."""
 
 from contextlib import asynccontextmanager
@@ -658,4 +658,4 @@ async def global_exception_handler(
             "timestamp": datetime.now(timezone.utc).isoformat(),
         },
     )
-```
+
