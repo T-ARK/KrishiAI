@@ -1,0 +1,667 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family:
+      'Inter',
+      'Noto Sans Devanagari',
+      'Noto Sans Malayalam',
+      'Noto Sans Tamil',
+      'Noto Sans Telugu',
+      'Noto Sans Kannada',
+      'Noto Sans Bengali',
+      'Noto Sans Gujarati',
+      'Noto Sans Gurmukhi',
+      system-ui,
+      -apple-system,
+      sans-serif;
+    font-size: clamp(14px, 0.875rem + 0.2vw, 16px);
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family:
+      'Manrope',
+      'Inter',
+      'Noto Sans Devanagari',
+      'Noto Sans Malayalam',
+      'Noto Sans Tamil',
+      'Noto Sans Telugu',
+      'Noto Sans Kannada',
+      'Noto Sans Bengali',
+      'Noto Sans Gujarati',
+      'Noto Sans Gurmukhi',
+      system-ui,
+      sans-serif;
+    letter-spacing: -0.015em;
+    overflow-wrap: anywhere;
+  }
+
+  :focus-visible {
+    outline: 2px solid #166534;
+    outline-offset: 2px;
+  }
+
+  .dark :focus-visible {
+    outline-color: #84cc16;
+  }
+}
+
+@layer components {
+  .bento-card {
+    @apply rounded-2xl border border-slate-300 bg-white shadow-bento transition-all duration-200 hover:border-[#166534]/50 hover:shadow-bento-hover dark:border-slate-800 dark:bg-[#111827] dark:hover:border-lime-500/35;
+  }
+
+  .bento-pill {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200;
+  }
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 6s ease-in-out infinite;
+}
+
+/*
+From Uiverse.io by MuhammadHasann - https://uiverse.io/MuhammadHasann/mean-bird-62
+MIT License, Copyright (c) Jhey - https://twitter.com/jh3yy/status/1639001228985225228, MuhammadHasann (Muhammad Hasan)
+*/
+.uiverse-sparkle-btn {
+  --black-700: hsla(0 0% 12% / 1);
+  --border_radius: 9999px;
+  --transtion: 0.3s ease-in-out;
+  --offset: 2px;
+
+  cursor: pointer;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  transform-origin: center;
+  padding: 0.75rem 1.5rem;
+  background-color: transparent;
+  border: none;
+  border-radius: var(--border_radius);
+  transform: scale(calc(1 + (var(--active, 0) * 0.04)));
+  transition: transform var(--transtion);
+  isolation: isolate;
+}
+
+.uiverse-sparkle-btn.uiverse-sparkle-lg {
+  padding: 0.95rem 2rem;
+}
+
+.uiverse-sparkle-btn.uiverse-sparkle-sm {
+  padding: 0.5rem 1rem;
+}
+
+.uiverse-sparkle-btn:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.uiverse-sparkle-btn::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 100%;
+  height: 100%;
+  background-color: var(--black-700);
+  border-radius: var(--border_radius);
+  box-shadow: inset 0 0.5px hsl(0, 0%, 100%), inset 0 -1px 2px 0 hsl(0, 0%, 0%),
+    0px 4px 10px -4px hsla(0 0% 0% / calc(1 - var(--active, 0))),
+    0 0 0 calc(var(--active, 0) * 0.375rem) hsl(260 97% 50% / 0.75);
+  transition: all var(--transtion);
+  z-index: 0;
+}
+
+.uiverse-sparkle-btn::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 100%;
+  height: 100%;
+  background-color: hsla(260 97% 61% / 0.75);
+  background-image: radial-gradient(
+      at 51% 89%,
+      hsla(266, 45%, 74%, 1) 0px,
+      transparent 50%
+    ),
+    radial-gradient(at 100% 100%, hsla(266, 36%, 60%, 1) 0px, transparent 50%),
+    radial-gradient(at 22% 91%, hsla(266, 36%, 60%, 1) 0px, transparent 50%);
+  background-position: top;
+  opacity: var(--active, 0);
+  border-radius: var(--border_radius);
+  transition: opacity var(--transtion);
+  z-index: 2;
+}
+
+.uiverse-sparkle-btn:is(:hover, :focus-visible) {
+  --active: 1;
+}
+
+.uiverse-sparkle-btn:active {
+  transform: scale(0.98);
+}
+
+.uiverse-sparkle-btn .uiverse-dots-border {
+  --size_border: calc(100% + 2px);
+  overflow: hidden;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: var(--size_border);
+  height: var(--size_border);
+  background-color: transparent;
+  border-radius: var(--border_radius);
+  z-index: -10;
+}
+
+.uiverse-sparkle-btn .uiverse-dots-border::before {
+  content: "";
+  position: absolute;
+  top: 30%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  transform-origin: left;
+  transform: rotate(0deg);
+  width: 100%;
+  height: 2rem;
+  background-color: white;
+  -webkit-mask: linear-gradient(transparent 0%, white 120%);
+  mask: linear-gradient(transparent 0%, white 120%);
+  animation: uiverseRotate 2s linear infinite;
+}
+
+@keyframes uiverseRotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.uiverse-sparkle-btn .uiverse-sparkle {
+  position: relative;
+  z-index: 10;
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+}
+
+.uiverse-sparkle-btn .uiverse-sparkle .path {
+  fill: currentColor;
+  stroke: currentColor;
+  transform-origin: center;
+  color: hsl(0, 0%, 100%);
+}
+
+.uiverse-sparkle-btn:is(:hover, :focus) .uiverse-sparkle .path {
+  animation: uiverseSparklePath 1.5s linear 0.5s infinite;
+}
+
+.uiverse-sparkle-btn .uiverse-sparkle .path:nth-child(1) {
+  --scale_path_1: 1.2;
+}
+.uiverse-sparkle-btn .uiverse-sparkle .path:nth-child(2) {
+  --scale_path_2: 1.2;
+}
+.uiverse-sparkle-btn .uiverse-sparkle .path:nth-child(3) {
+  --scale_path_3: 1.2;
+}
+
+@keyframes uiverseSparklePath {
+  0%, 34%, 71%, 100% {
+    transform: scale(1);
+  }
+  17% {
+    transform: scale(var(--scale_path_1, 1));
+  }
+  49% {
+    transform: scale(var(--scale_path_2, 1));
+  }
+  83% {
+    transform: scale(var(--scale_path_3, 1));
+  }
+}
+
+.uiverse-sparkle-btn .uiverse-text-button {
+  position: relative;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  background-image: linear-gradient(
+    90deg,
+    hsla(0 0% 100% / 1) 0%,
+    hsla(0 0% 100% / var(--active, 0)) 120%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: transparent;
+}
+
+/*
+From Uiverse.io by zanina-yassine - https://uiverse.io/zanina-yassine/afraid-eel-50
+MIT License, Copyright (c) zanina-yassine (Yassine Zanina)
+*/
+.uiverse-theme-container {
+  width: 51px;
+  height: 31px;
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.uiverse-theme-checkbox {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.uiverse-theme-switch {
+  width: 100%;
+  height: 100%;
+  display: block;
+  background-color: #e9e9eb;
+  border-radius: 16px;
+  cursor: pointer;
+  transition: all 0.2s ease-out;
+}
+
+.uiverse-theme-slider {
+  width: 27px;
+  height: 27px;
+  position: absolute;
+  left: calc(50% - 27px / 2 - 10px);
+  top: calc(50% - 27px / 2);
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0px 3px 8px rgba(0, 0, 0, 0.15), 0px 3px 1px rgba(0, 0, 0, 0.06);
+  transition: all 0.2s ease-out;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.uiverse-theme-checkbox:checked + .uiverse-theme-switch {
+  background-color: #34c759;
+}
+
+.uiverse-theme-checkbox:checked + .uiverse-theme-switch .uiverse-theme-slider {
+  left: calc(50% - 27px / 2 + 10px);
+  top: calc(50% - 27px / 2);
+}
+
+/*
+From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/tame-eagle-29
+MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
+*/
+.uiverse-hamburger-checkbox {
+  display: none;
+}
+
+.uiverse-hamburger-toggle {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition-duration: 0.3s;
+}
+
+.uiverse-hamburger-bars {
+  width: 100%;
+  height: 3.5px;
+  background-color: #0f172a;
+  border-radius: 5px;
+  transition-duration: 0.3s;
+}
+
+.dark .uiverse-hamburger-bars {
+  background-color: rgb(253, 255, 243);
+}
+
+.uiverse-hamburger-checkbox:checked + .uiverse-hamburger-toggle .uiverse-bar2 {
+  transform: translateY(10.5px) rotate(60deg);
+  margin-left: 0;
+  transform-origin: right;
+  transition-duration: 0.3s;
+  z-index: 2;
+}
+
+.uiverse-hamburger-checkbox:checked + .uiverse-hamburger-toggle .uiverse-bar1 {
+  transform: translateY(21px) rotate(-60deg);
+  transition-duration: 0.3s;
+  transform-origin: left;
+  z-index: 1;
+}
+
+.uiverse-hamburger-checkbox:checked + .uiverse-hamburger-toggle {
+  transform: rotate(-90deg);
+}
+
+/*
+From Uiverse.io by anand_4957 - https://uiverse.io/anand_4957/moody-ladybug-99
+MIT License, Copyright (c) anand_4957 (Anand Kotadiya)
+*/
+.uiverse-speeder-stage {
+  position: relative;
+  width: 100%;
+  min-height: 180px;
+  overflow: hidden;
+  --loader-color: #0f172a;
+}
+
+.dark .uiverse-speeder-stage {
+  --loader-color: #84cc16;
+}
+
+.uiverse-speeder-loader {
+  position: absolute;
+  top: 50%;
+  margin-left: -50px;
+  left: 50%;
+  animation: uiverseSpeeder 0.4s linear infinite;
+}
+
+.uiverse-speeder-loader > span {
+  height: 5px;
+  width: 35px;
+  background: var(--loader-color);
+  position: absolute;
+  top: -19px;
+  left: 60px;
+  border-radius: 2px 10px 1px 0;
+}
+
+.uiverse-speeder-base span {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border-top: 6px solid transparent;
+  border-right: 100px solid var(--loader-color);
+  border-bottom: 6px solid transparent;
+}
+
+.uiverse-speeder-base span:before {
+  content: "";
+  height: 22px;
+  width: 22px;
+  border-radius: 50%;
+  background: var(--loader-color);
+  position: absolute;
+  right: -110px;
+  top: -16px;
+}
+
+.uiverse-speeder-base span:after {
+  content: "";
+  position: absolute;
+  width: 0;
+  height: 0;
+  border-top: 0 solid transparent;
+  border-right: 55px solid var(--loader-color);
+  border-bottom: 16px solid transparent;
+  top: -16px;
+  right: -98px;
+}
+
+.uiverse-speeder-face {
+  position: absolute;
+  height: 12px;
+  width: 20px;
+  background: var(--loader-color);
+  border-radius: 20px 20px 0 0;
+  transform: rotate(-40deg);
+  right: -125px;
+  top: -15px;
+}
+
+.uiverse-speeder-face:after {
+  content: "";
+  height: 12px;
+  width: 12px;
+  background: var(--loader-color);
+  right: 4px;
+  top: 7px;
+  position: absolute;
+  transform: rotate(40deg);
+  transform-origin: 50% 50%;
+  border-radius: 0 0 0 2px;
+}
+
+.uiverse-speeder-loader > span > span:nth-child(1),
+.uiverse-speeder-loader > span > span:nth-child(2),
+.uiverse-speeder-loader > span > span:nth-child(3),
+.uiverse-speeder-loader > span > span:nth-child(4) {
+  width: 30px;
+  height: 1px;
+  background: var(--loader-color);
+  position: absolute;
+  animation: uiverseFazer1 0.2s linear infinite;
+}
+
+.uiverse-speeder-loader > span > span:nth-child(2) {
+  top: 3px;
+  animation: uiverseFazer2 0.4s linear infinite;
+}
+
+.uiverse-speeder-loader > span > span:nth-child(3) {
+  top: 1px;
+  animation: uiverseFazer3 0.4s linear infinite;
+  animation-delay: -1s;
+}
+
+.uiverse-speeder-loader > span > span:nth-child(4) {
+  top: 4px;
+  animation: uiverseFazer4 1s linear infinite;
+  animation-delay: -1s;
+}
+
+@keyframes uiverseFazer1 {
+  0% { left: 0; }
+  100% { left: -80px; opacity: 0; }
+}
+@keyframes uiverseFazer2 {
+  0% { left: 0; }
+  100% { left: -100px; opacity: 0; }
+}
+@keyframes uiverseFazer3 {
+  0% { left: 0; }
+  100% { left: -50px; opacity: 0; }
+}
+@keyframes uiverseFazer4 {
+  0% { left: 0; }
+  100% { left: -150px; opacity: 0; }
+}
+
+@keyframes uiverseSpeeder {
+  0% { transform: translate(2px, 1px) rotate(0deg); }
+  10% { transform: translate(-1px, -3px) rotate(-1deg); }
+  20% { transform: translate(-2px, 0px) rotate(1deg); }
+  30% { transform: translate(1px, 2px) rotate(0deg); }
+  40% { transform: translate(1px, -1px) rotate(1deg); }
+  50% { transform: translate(-1px, 3px) rotate(-1deg); }
+  60% { transform: translate(-1px, 1px) rotate(0deg); }
+  70% { transform: translate(3px, 1px) rotate(-1deg); }
+  80% { transform: translate(-2px, -1px) rotate(1deg); }
+  90% { transform: translate(2px, 1px) rotate(0deg); }
+  100% { transform: translate(1px, -2px) rotate(-1deg); }
+}
+
+.uiverse-longfazers {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.uiverse-longfazers span {
+  position: absolute;
+  height: 2px;
+  width: 20%;
+  background: var(--loader-color);
+}
+
+.uiverse-longfazers span:nth-child(1) { top: 20%; animation: uiverseLf 0.6s linear infinite; animation-delay: -5s; }
+.uiverse-longfazers span:nth-child(2) { top: 40%; animation: uiverseLf2 0.8s linear infinite; animation-delay: -1s; }
+.uiverse-longfazers span:nth-child(3) { top: 60%; animation: uiverseLf3 0.6s linear infinite; }
+.uiverse-longfazers span:nth-child(4) { top: 80%; animation: uiverseLf4 0.5s linear infinite; animation-delay: -3s; }
+
+@keyframes uiverseLf {
+  0% { left: 200%; }
+  100% { left: -200%; opacity: 0; }
+}
+@keyframes uiverseLf2 {
+  0% { left: 200%; }
+  100% { left: -200%; opacity: 0; }
+}
+@keyframes uiverseLf3 {
+  0% { left: 200%; }
+  100% { left: -100%; opacity: 0; }
+}
+@keyframes uiverseLf4 {
+  0% { left: 200%; }
+  100% { left: -100%; opacity: 0; }
+}
+
+/*
+From Uiverse.io by Yaseen549 - https://uiverse.io/Yaseen549/stale-frog-25
+MIT License, Copyright (c) Yaseen549 (Yaseen)
+*/
+.uiverse-neumorphic-input {
+  border: none;
+  border-radius: 15px;
+  padding: 13px 15px;
+  background-color: #e8e8e8;
+  box-shadow: 6px 6px 12px #ffffff, -6px -6px 12px #c5c5c5;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: #0f172a;
+  transition: box-shadow 0.2s ease, outline-color 0.2s ease;
+}
+
+.uiverse-neumorphic-input:focus {
+  outline: 2px solid #ffffff;
+}
+
+.dark .uiverse-neumorphic-input {
+  background-color: #1f2937;
+  box-shadow: 4px 4px 10px #090e18, -4px -4px 10px #2b384c;
+  color: #f8fafc;
+}
+
+.dark .uiverse-neumorphic-input:focus {
+  outline: 2px solid #84cc16;
+}
+
+/*
+From Uiverse.io by xueyuantan - https://uiverse.io/xueyuantan/rotten-pig-19
+MIT License, Copyright (c) xueyuantan (????)
+*/
+.uiverse-rotten-pig-btn {
+  min-width: 8.5em;
+  height: 2.85em;
+  padding: 0 1.25em;
+  border-radius: 30em;
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  color: #0f172a;
+  background-color: #f8fafc;
+  border: none;
+  position: relative;
+  overflow: hidden;
+  z-index: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+  box-shadow: 6px 6px 12px #c5c5c5, -6px -6px 12px #ffffff;
+  transition: transform 0.15s ease, color 0.2s ease;
+}
+
+.uiverse-rotten-pig-btn.uiverse-rotten-sm {
+  min-width: auto;
+  height: 2.25em;
+  padding: 0 0.95em;
+  font-size: 12.5px;
+}
+
+.uiverse-rotten-pig-btn.uiverse-rotten-lg {
+  min-width: 10em;
+  height: 3.1em;
+  padding: 0 1.75em;
+  font-size: 15px;
+}
+
+.uiverse-rotten-pig-btn::before {
+  content: '';
+  width: 0;
+  height: 100%;
+  border-radius: 30em;
+  position: absolute;
+  top: 0;
+  left: 0;
+  background-image: linear-gradient(to right, #0fd850 0%, #f9f047 100%);
+  transition: 0.5s ease;
+  display: block;
+  z-index: -1;
+}
+
+.uiverse-rotten-pig-btn:hover::before,
+.uiverse-rotten-pig-btn:focus-visible::before {
+  width: 100%;
+}
+
+.uiverse-rotten-pig-btn:active {
+  transform: scale(0.97);
+}
+
+.uiverse-rotten-pig-btn:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.dark .uiverse-rotten-pig-btn {
+  background-color: #1f2937;
+  color: #f8fafc;
+  box-shadow: 4px 4px 10px #090e18, -4px -4px 10px #2b384c;
+}
+
+.dark .uiverse-rotten-pig-btn:hover {
+  color: #0f172a;
+}

@@ -1,0 +1,1 @@
+"""KrishiAI Backend Application Package."""

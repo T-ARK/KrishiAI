@@ -1,0 +1,336 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { api, getToken, setToken } from './api'
+import {
+  getStoredLanguage,
+  hasExplicitLanguageSelection,
+  isValidLanguageCode,
+  useI18n,
+  type LanguageCode,
+} from './i18n'
+import { isSupabaseConfigured, normalizeAuthEmail, supabase } from './supabase'
+
+export interface User {
+  id: number
+  name: string
+  email: string
+  state: string
+  district: string
+  preferred_language: LanguageCode
+  is_onboarded: boolean
+  created_at: string
+}
+
+interface AuthResponse {
+  access_token: string
+  token_type: string
+  expires_at: string
+  user: User
+}
+
+export interface RegisterResult {
+  user: User | null
+  requiresConfirmation: boolean
+  message?: string
+}
+
+export interface PasswordResetRequestResult {
+  usesSupabaseLink: boolean
+  message: string
+  devResetToken?: string
+}
+
+interface AuthContextValue {
+  user: User | null
+  isLoading: boolean
+  isAuthenticated: boolean
+  login: (email: string, password: string) => Promise<User>
+  register: (payload: {
+    name: string
+    email: string
+    password: string
+    state: string
+    district: string
+    preferred_language: LanguageCode
+  }) => Promise<RegisterResult>
+  requestPasswordReset: (email: string) => Promise<PasswordResetRequestResult>
+  logout: () => Promise<void>
+  refreshUser: () => Promise<User | null>
+  setUserLocal: (u: User) => void
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null)
+
+function isEmailRateLimitError(message: string): boolean {
+  return /rate\s*limit|429|over_email_send_rate_limit|error sending (confirmation|recovery) email/i.test(
+    message,
+  )
+}
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<User | null>(null)
+  const [isLoading, setIsLoading] = useState<boolean>(true)
+  const { setLanguage } = useI18n()
+
+  const syncStickyLanguage = useCallback(
+    async (me: User): Promise<User> => {
+      if (hasExplicitLanguageSelection()) {
+        const chosen = getStoredLanguage()
+        if (chosen !== me.preferred_language) {
+          try {
+            return await api.put<User>('/api/auth/language', { preferred_language: chosen })
+          } catch {
+            return { ...me, preferred_language: chosen }
+          }
+        }
+        return me
+      }
+      if (me.preferred_language && isValidLanguageCode(me.preferred_language)) {
+        setLanguage(me.preferred_language, { explicit: false })
+      }
+      return me
+    },
+    [setLanguage],
+  )
+
+  const refreshUser = useCallback(async () => {
+    const token = getToken()
+    if (!token) {
+      setUser(null)
+      setIsLoading(false)
+      return null
+    }
+    try {
+      const me = await api.get<User>('/api/auth/me')
+      const synced = await syncStickyLanguage(me)
+      setUser(synced)
+      return synced
+    } catch {
+      setToken(null)
+      setUser(null)
+      return null
+    } finally {
+      setIsLoading(false)
+    }
+  }, [syncStickyLanguage])
+
+  useEffect(() => {
+    let active = true
+
+    const init = async () => {
+      if (isSupabaseConfigured && supabase) {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession()
+        if (!active) return
+        if (session?.access_token) {
+          setToken(session.access_token)
+        }
+      }
+      await refreshUser()
+    }
+
+    init()
+
+    const handleUnauth = () => {
+      setUser(null)
+    }
+    window.addEventListener('krishiai:unauthorized', handleUnauth)
+
+    const subscription =
+      isSupabaseConfigured && supabase
+        ? supabase.auth.onAuthStateChange((event, session) => {
+            if (event === 'SIGNED_OUT') {
+              setToken(null)
+              setUser(null)
+            } else if (session?.access_token) {
+              setToken(session.access_token)
+            }
+          }).data.subscription
+        : null
+
+    return () => {
+      active = false
+      window.removeEventListener('krishiai:unauthorized', handleUnauth)
+      subscription?.unsubscribe()
+    }
+  }, [refreshUser])
+
+  const login = async (email: string, password: string) => {
+    const cleanEmail = normalizeAuthEmail(email)
+
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password,
+      })
+      if (!error && data.session?.access_token) {
+        setToken(data.session.access_token)
+        const me = await api.get<User>('/api/auth/me')
+        const synced = await syncStickyLanguage(me)
+        setUser(synced)
+        return synced
+      }
+
+      // Fall back to direct backend authentication for accounts created during email rate limits
+      // or when Supabase Auth endpoints are rate-limited.
+      try {
+        const res = await api.post<AuthResponse>('/api/auth/login', {
+          email: cleanEmail,
+          password,
+        })
+        setToken(res.access_token)
+        const synced = await syncStickyLanguage(res.user)
+        setUser(synced)
+        return synced
+      } catch (backendErr) {
+        if (error && /email not confirmed/i.test(error.message)) {
+          throw new Error(error.message)
+        }
+        throw backendErr instanceof Error ? backendErr : new Error(error?.message || 'Sign in failed.')
+      }
+    }
+
+    const res = await api.post<AuthResponse>('/api/auth/login', { email: cleanEmail, password })
+    setToken(res.access_token)
+    const synced = await syncStickyLanguage(res.user)
+    setUser(synced)
+    return synced
+  }
+
+  const register = async (payload: {
+    name: string
+    email: string
+    password: string
+    state: string
+    district: string
+    preferred_language: LanguageCode
+  }): Promise<RegisterResult> => {
+    const cleanEmail = normalizeAuthEmail(payload.email)
+    const chosenLanguage = hasExplicitLanguageSelection()
+      ? getStoredLanguage()
+      : payload.preferred_language
+
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password: payload.password,
+        options: {
+          data: {
+            name: payload.name.trim(),
+            state: payload.state.trim(),
+            district: payload.district.trim(),
+            preferred_language: chosenLanguage,
+          },
+        },
+      })
+      if (error) {
+        if (isEmailRateLimitError(error.message)) {
+          const res = await api.post<AuthResponse>('/api/auth/register', {
+            ...payload,
+            email: cleanEmail,
+            preferred_language: chosenLanguage,
+          })
+          setToken(res.access_token)
+          setUser(res.user)
+          setLanguage(chosenLanguage, { explicit: true })
+          return {
+            user: res.user,
+            requiresConfirmation: false,
+            message:
+              'Supabase email rate limit reached; account created securely with KrishiAI direct authentication.',
+          }
+        }
+        throw new Error(error.message)
+      }
+      if (!data.session?.access_token) {
+        return {
+          user: null,
+          requiresConfirmation: true,
+          message:
+            'Account created in Supabase. Please confirm the verification email sent to your inbox before signing in.',
+        }
+      }
+      setToken(data.session.access_token)
+      const me = await api.get<User>('/api/auth/me')
+      const synced = await syncStickyLanguage(me)
+      setUser(synced)
+      return { user: synced, requiresConfirmation: false }
+    }
+
+    const res = await api.post<AuthResponse>('/api/auth/register', {
+      ...payload,
+      email: cleanEmail,
+      preferred_language: chosenLanguage,
+    })
+    setToken(res.access_token)
+    setUser(res.user)
+    setLanguage(chosenLanguage, { explicit: true })
+    return { user: res.user, requiresConfirmation: false }
+  }
+
+  const requestPasswordReset = async (email: string): Promise<PasswordResetRequestResult> => {
+    const cleanEmail = normalizeAuthEmail(email)
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: `${window.location.origin}/auth`,
+      })
+      if (!error) {
+        return {
+          usesSupabaseLink: true,
+          message: 'Supabase password reset link sent. Please check your email inbox.',
+        }
+      }
+      if (!isEmailRateLimitError(error.message)) {
+        throw new Error(error.message)
+      }
+    }
+
+    const res = await api.post<{ message: string; dev_reset_token?: string }>(
+      '/api/auth/forgot-password',
+      { email: cleanEmail },
+    )
+    return {
+      usesSupabaseLink: false,
+      message: res.message,
+      devResetToken: res.dev_reset_token,
+    }
+  }
+
+  const logout = async () => {
+    try {
+      await api.post('/api/auth/logout')
+    } catch {
+      // ignore if token already expired
+    } finally {
+      if (isSupabaseConfigured && supabase) {
+        await supabase.auth.signOut().catch(() => {})
+      }
+      setToken(null)
+      setUser(null)
+    }
+  }
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        isLoading,
+        isAuthenticated: Boolean(user),
+        login,
+        register,
+        requestPasswordReset,
+        logout,
+        refreshUser,
+        setUserLocal: setUser,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  )
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext)
+  if (!ctx) throw new Error('useAuth must be used inside AuthProvider')
+  return ctx
+}
