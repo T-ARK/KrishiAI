@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertCircle, Leaf, RefreshCw, ShieldAlert, Upload } from 'lucide-react'
 import { Badge, Button, Card, CardHeader, CardTitle, Select, Textarea } from '@/components/ui/primitives'
@@ -18,8 +18,26 @@ export function PlantDoctorPage() {
   const [symptomsText, setSymptomsText] = useState('')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const previewUrlRef = useRef<string | null>(null)
   const [uploadPct, setUploadPct] = useState<number>(0)
   const [activeResult, setActiveResult] = useState<any>(null)
+
+  const replacePreviewUrl = (nextUrl: string | null) => {
+    if (previewUrlRef.current && previewUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(previewUrlRef.current)
+    }
+    previewUrlRef.current = nextUrl
+    setPreviewUrl(nextUrl)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current)
+        previewUrlRef.current = null
+      }
+    }
+  }, [])
 
   const historyQuery = useQuery({
     queryKey: ['plant-history'],
@@ -47,14 +65,12 @@ export function PlantDoctorPage() {
   const handleFilePick = (file: File | null) => {
     setSelectedFile(file)
     setUploadPct(0)
-    if (file) {
-      setPreviewUrl(URL.createObjectURL(file))
-    } else {
-      setPreviewUrl(null)
-    }
+    replacePreviewUrl(file ? URL.createObjectURL(file) : null)
   }
 
   const display = activeResult || historyQuery.data?.[0]
+  const displayImageSrc = display ? resolveAssetUrl(display.image_url) : ''
+  const safePreviewUrl = resolveAssetUrl(previewUrl)
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -82,8 +98,8 @@ export function PlantDoctorPage() {
           <div>
             <label className="mb-1.5 block text-xs font-semibold">{t('plantDoctor.uploadLabel')}</label>
             <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-[#F8FAFC] p-5 text-center transition hover:border-[#166534] dark:border-slate-700 dark:bg-slate-900">
-              {previewUrl ? (
-                <img src={previewUrl} alt="Leaf preview" className="mb-2 h-36 w-36 rounded-xl object-cover" />
+              {safePreviewUrl ? (
+                <img src={safePreviewUrl} alt="Leaf preview" className="mb-2 h-36 w-36 rounded-xl object-cover" />
               ) : (
                 <Upload className="mb-2 h-7 w-7 text-slate-400" />
               )}
@@ -176,11 +192,13 @@ export function PlantDoctorPage() {
         ) : (
           <div className="space-y-5">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-              <img
-                src={resolveAssetUrl(display.image_url)}
-                alt={display.crop_name}
-                className="h-32 w-32 shrink-0 rounded-2xl border border-slate-300 object-cover dark:border-slate-700"
-              />
+              {displayImageSrc && (
+                <img
+                  src={displayImageSrc}
+                  alt={display.crop_name}
+                  className="h-32 w-32 shrink-0 rounded-2xl border border-slate-300 object-cover dark:border-slate-700"
+                />
+              )}
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="green">{display.crop_name}</Badge>
@@ -283,27 +301,32 @@ export function PlantDoctorPage() {
           <CardTitle>{t('plantDoctor.historyTitle')}</CardTitle>
         </CardHeader>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {(historyQuery.data || []).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveResult(item)}
-              className="flex items-center gap-3 rounded-xl border border-slate-300 bg-[#F8FAFC] p-3 text-left transition hover:border-[#166534] dark:border-slate-800 dark:bg-slate-900"
-            >
-              <img
-                src={resolveAssetUrl(item.image_url)}
-                alt={item.crop_name}
-                className="h-14 w-14 shrink-0 rounded-lg object-cover"
-              />
-              <div className="min-w-0">
-                <div className="truncate text-xs font-bold">{item.crop_name}</div>
-                <div className="truncate text-[11px] text-slate-500">{item.possible_condition}</div>
-                <div className="mt-1 text-[10px] text-slate-400">
-                  {new Date(item.created_at).toLocaleDateString()}
+          {(historyQuery.data || []).map((item) => {
+            const itemImageSrc = resolveAssetUrl(item.image_url)
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveResult(item)}
+                className="flex items-center gap-3 rounded-xl border border-slate-300 bg-[#F8FAFC] p-3 text-left transition hover:border-[#166534] dark:border-slate-800 dark:bg-slate-900"
+              >
+                {itemImageSrc && (
+                  <img
+                    src={itemImageSrc}
+                    alt={item.crop_name}
+                    className="h-14 w-14 shrink-0 rounded-lg object-cover"
+                  />
+                )}
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-bold">{item.crop_name}</div>
+                  <div className="truncate text-[11px] text-slate-500">{item.possible_condition}</div>
+                  <div className="mt-1 text-[10px] text-slate-400">
+                    {new Date(item.created_at).toLocaleDateString()}
+                  </div>
                 </div>
-              </div>
-            </button>
-          ))}
+              </button>
+            )
+          })}
         </div>
       </Card>
     </div>

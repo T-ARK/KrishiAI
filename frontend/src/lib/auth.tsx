@@ -133,6 +133,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const handleUnauth = () => {
       setUser(null)
+      if (isSupabaseConfigured && supabase) {
+        void supabase.auth.signOut().catch(() => {})
+      }
     }
     window.addEventListener('krishiai:unauthorized', handleUnauth)
 
@@ -292,7 +295,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return {
       usesSupabaseLink: false,
       message: res.message,
-      devResetToken: res.dev_reset_token,
+      devResetToken: import.meta.env.DEV ? res.dev_reset_token : undefined,
     }
   }
 

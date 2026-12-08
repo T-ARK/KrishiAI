@@ -8,11 +8,13 @@ import uuid
 from typing import Any, Optional
 
 import cv2
+from fastapi import HTTPException, UploadFile
 import numpy as np
 from PIL import Image, ImageOps
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.schemas.schemas import strip_unsafe_markup
 from app.services.i18n_service import get_language_display_name
 from app.services.rag_service import retrieve_relevant_knowledge
 from ml.train_disease_classifier import load_or_train_model
@@ -290,8 +292,50 @@ CONDITION_GUIDANCE: dict[str, dict[str, dict[str, Any]]] = {
 }
 
 
-def validate_and_save_image(file_bytes: bytes, original_filename: str, content_type: Optional[str]) -> tuple[str, str, Image.Image]:
-    """Validate upload size, format, and image integrity, saving a clean RGB copy."""
+async def read_upload_with_limit(upload: UploadFile, max_bytes: Optional[int] = None) -> bytes:
+    """Stream an UploadFile in chunks and abort immediately with HTTP 413 if it exceeds max_bytes."""
+    settings = get_settings()
+    limit = max_bytes if max_bytes is not None else settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    if upload.size is not None and upload.size > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Image exceeds maximum allowed size of {settings.MAX_UPLOAD_SIZE_MB} MB.",
+        )
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 64 * 1024
+    while True:
+        chunk = await upload.read(chunk_size)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Image exceeds maximum allowed size of {settings.MAX_UPLOAD_SIZE_MB} MB.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def save_clean_image_locally(safe_name: str, clean_jpeg_bytes: bytes) -> str:
+    """Persist re-encoded JPEG bytes under UPLOAD_DIR and return the protected /api/files path."""
+    settings = get_settings()
+    upload_dir = Path(settings.UPLOAD_DIR)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    dest_path = upload_dir / safe_name
+    dest_path.write_bytes(clean_jpeg_bytes)
+    return f"/api/files/{safe_name}"
+
+
+def validate_and_save_image(
+    file_bytes: bytes,
+    original_filename: str,
+    content_type: Optional[str],
+    *,
+    save_local: bool = True,
+) -> tuple[str, str, Image.Image, bytes]:
+    """Validate upload size, MIME & extension, Pillow integrity, strip EXIF, and return clean JPEG bytes."""
     settings = get_settings()
     max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
     if len(file_bytes) == 0:
@@ -299,24 +343,30 @@ def validate_and_save_image(file_bytes: bytes, original_filename: str, content_t
     if len(file_bytes) > max_bytes:
         raise ValueError(f"Image exceeds maximum allowed size of {settings.MAX_UPLOAD_SIZE_MB} MB.")
 
-    ext = Path(original_filename or "upload.jpg").suffix.lower()
-    if ext not in ALLOWED_EXTENSIONS and (content_type or "").lower() not in ALLOWED_MIME_TYPES:
-        raise ValueError("Unsupported image format. Please upload a JPEG, PNG, or WebP photograph.")
+    ext = Path(original_filename or "").suffix.lower()
+    mime = (content_type or "").split(";")[0].strip().lower()
+    if ext not in ALLOWED_EXTENSIONS or mime not in ALLOWED_MIME_TYPES:
+        raise ValueError("Unsupported image format. Please upload a valid JPEG, PNG, or WebP photograph.")
 
     try:
         img_verify = Image.open(io.BytesIO(file_bytes))
         img_verify.verify()
         img = Image.open(io.BytesIO(file_bytes))
+        if img.format not in {"JPEG", "PNG", "WEBP"}:
+            raise ValueError("Unsupported image encoding.")
         img = ImageOps.exif_transpose(img).convert("RGB")
+        img.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+        clean_buf = io.BytesIO()
+        img.save(clean_buf, format="JPEG", quality=90)
+        clean_bytes = clean_buf.getvalue()
+    except ValueError:
+        raise
     except Exception as exc:
         raise ValueError("Invalid or corrupted image file.") from exc
 
-    upload_dir = Path(settings.UPLOAD_DIR)
-    upload_dir.mkdir(parents=True, exist_ok=True)
     safe_name = f"plant_{uuid.uuid4().hex}.jpg"
-    dest_path = upload_dir / safe_name
-    img.save(dest_path, format="JPEG", quality=90)
-    return safe_name, f"/uploads/{safe_name}", img
+    file_path = save_clean_image_locally(safe_name, clean_bytes) if save_local else f"/api/files/{safe_name}"
+    return safe_name, file_path, img, clean_bytes
 
 
 def extract_visual_metrics(pil_img: Image.Image) -> dict[str, Any]:
@@ -533,11 +583,16 @@ async def analyze_plant_image(
             m = re.search(r"\{.*\}", res.text or "", flags=re.DOTALL)
             if m:
                 data = json.loads(m.group(0))
-                possible_condition = data.get("possible_condition") or possible_condition
-                detected_symptoms = data.get("detected_symptoms") or detected_symptoms
-                possible_causes = data.get("possible_causes") or possible_causes
-                next_steps = data.get("recommended_next_steps") or next_steps
-                prevention = data.get("prevention_guidance") or prevention
+                if isinstance(data.get("possible_condition"), str):
+                    possible_condition = strip_unsafe_markup(data["possible_condition"]) or possible_condition
+                if isinstance(data.get("detected_symptoms"), list):
+                    detected_symptoms = [strip_unsafe_markup(str(x)) for x in data["detected_symptoms"] if strip_unsafe_markup(str(x))] or detected_symptoms
+                if isinstance(data.get("possible_causes"), list):
+                    possible_causes = [strip_unsafe_markup(str(x)) for x in data["possible_causes"] if strip_unsafe_markup(str(x))] or possible_causes
+                if isinstance(data.get("recommended_next_steps"), list):
+                    next_steps = [strip_unsafe_markup(str(x)) for x in data["recommended_next_steps"] if strip_unsafe_markup(str(x))] or next_steps
+                if isinstance(data.get("prevention_guidance"), list):
+                    prevention = [strip_unsafe_markup(str(x)) for x in data["prevention_guidance"] if strip_unsafe_markup(str(x))] or prevention
                 if data.get("confidence_level") in ("low", "medium"):
                     confidence_level = data["confidence_level"]
                 analysis_mode = f"vision-gemini:{settings.GEMINI_MODEL}+opencv"
@@ -585,11 +640,16 @@ async def analyze_plant_image(
                 m = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
                 if m:
                     data = json.loads(m.group(0))
-                    possible_condition = data.get("possible_condition") or possible_condition
-                    detected_symptoms = data.get("detected_symptoms") or detected_symptoms
-                    possible_causes = data.get("possible_causes") or possible_causes
-                    next_steps = data.get("recommended_next_steps") or next_steps
-                    prevention = data.get("prevention_guidance") or prevention
+                    if isinstance(data.get("possible_condition"), str):
+                        possible_condition = strip_unsafe_markup(data["possible_condition"]) or possible_condition
+                    if isinstance(data.get("detected_symptoms"), list):
+                        detected_symptoms = [strip_unsafe_markup(str(x)) for x in data["detected_symptoms"] if strip_unsafe_markup(str(x))] or detected_symptoms
+                    if isinstance(data.get("possible_causes"), list):
+                        possible_causes = [strip_unsafe_markup(str(x)) for x in data["possible_causes"] if strip_unsafe_markup(str(x))] or possible_causes
+                    if isinstance(data.get("recommended_next_steps"), list):
+                        next_steps = [strip_unsafe_markup(str(x)) for x in data["recommended_next_steps"] if strip_unsafe_markup(str(x))] or next_steps
+                    if isinstance(data.get("prevention_guidance"), list):
+                        prevention = [strip_unsafe_markup(str(x)) for x in data["prevention_guidance"] if strip_unsafe_markup(str(x))] or prevention
                     if data.get("confidence_level") in ("low", "medium"):
                         confidence_level = data["confidence_level"]
                     analysis_mode = f"cv+groq:{settings.GROQ_MODEL}"

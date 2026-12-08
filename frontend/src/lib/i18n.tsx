@@ -18,7 +18,6 @@ export interface LanguageOption {
   name: string
   nativeName: string
   speechLocale: string
-  completeness: 'complete' | 'structured'
 }
 
 const LANG_STORAGE_KEY = 'krishiai_lang'
@@ -44,7 +43,6 @@ export const SUPPORTED_LANGUAGE_OPTIONS: LanguageOption[] = (
   name: LOCALE_BUNDLES[code]._meta?.name ?? code.toUpperCase(),
   nativeName: LOCALE_BUNDLES[code]._meta?.nativeName ?? code.toUpperCase(),
   speechLocale: LOCALE_BUNDLES[code]._meta?.speechLocale ?? 'en-IN',
-  completeness: (LOCALE_BUNDLES[code]._meta?.completeness ?? 'complete') as 'complete' | 'structured',
 }))
 
 export function isValidLanguageCode(code: string | null | undefined): code is LanguageCode {

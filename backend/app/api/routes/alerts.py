@@ -1,6 +1,6 @@
 """Verified Farming Alerts routes."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Path as ApiPath, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -40,7 +40,7 @@ def list_alerts(current_user: User = Depends(get_current_user), db: Session = De
 
 @router.put("/{alert_id}/read", response_model=FarmingAlertOut)
 def mark_alert_read(
-    alert_id: int,
+    alert_id: int = ApiPath(..., gt=0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):

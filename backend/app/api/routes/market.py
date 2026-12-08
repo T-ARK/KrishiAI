@@ -2,13 +2,13 @@
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.models import User
-from app.schemas.schemas import MarketPriceOut, MarketPricesResponse
+from app.schemas.schemas import MarketPriceOut, MarketPricesResponse, sanitize_clean_text
 from app.services.market_service import EXCHANGE_COMMODITY_SPECS, fetch_market_prices
 
 router = APIRouter(prefix="/api/market", tags=["Market Intelligence"])
@@ -16,19 +16,27 @@ router = APIRouter(prefix="/api/market", tags=["Market Intelligence"])
 
 @router.get("/prices", response_model=MarketPricesResponse)
 async def get_market_prices(
-    state: Optional[str] = Query(default=None),
-    district: Optional[str] = Query(default=None),
-    commodity: Optional[str] = Query(default=None),
-    market: Optional[str] = Query(default=None),
+    state: Optional[str] = Query(default=None, min_length=1, max_length=100),
+    district: Optional[str] = Query(default=None, min_length=1, max_length=100),
+    commodity: Optional[str] = Query(default=None, min_length=1, max_length=100),
+    market: Optional[str] = Query(default=None, min_length=1, max_length=120),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    try:
+        clean_state = sanitize_clean_text(state, field_name="state", max_len=100, allow_empty=True) or None if state is not None else None
+        clean_district = sanitize_clean_text(district, field_name="district", max_len=100, allow_empty=True) or None if district is not None else None
+        clean_commodity = sanitize_clean_text(commodity, field_name="commodity", max_len=100, allow_empty=True) or None if commodity is not None else None
+        clean_market = sanitize_clean_text(market, field_name="market", max_len=120, allow_empty=True) or None if market is not None else None
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+
     data = await fetch_market_prices(
         db=db,
-        state=state,
-        district=district,
-        commodity=commodity,
-        market=market,
+        state=clean_state,
+        district=clean_district,
+        commodity=clean_commodity,
+        market=clean_market,
     )
     return MarketPricesResponse(
         items=[MarketPriceOut.model_validate(item) for item in data["items"]],

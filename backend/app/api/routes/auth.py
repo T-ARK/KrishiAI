@@ -1,6 +1,7 @@
-"""Authentication and session management routes."""
+"""Authentication and session management routes with rate limiting and security audit logging."""
 
 from datetime import datetime, timedelta, timezone
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -18,6 +19,7 @@ from app.core.security import (
     hash_token,
     verify_password,
 )
+from app.core.security_log import log_security_event
 from app.models.models import FarmerProfile, FarmingAlert, PasswordResetToken, RevokedToken, User
 from app.schemas.schemas import (
     AuthResponse,
@@ -31,25 +33,32 @@ from app.schemas.schemas import (
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 bearer_scheme = HTTPBearer(auto_error=False)
-settings = get_settings()
 
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-@limiter.limit("20/minute")
+@limiter.limit("5/minute")
 def register(request: Request, payload: RegisterRequest, db: Session = Depends(get_db)):
     existing = db.query(User).filter(User.email == payload.email).first()
     if existing:
+        log_security_event(
+            "register_conflict",
+            level=logging.WARNING,
+            request=request,
+            status_code=status.HTTP_409_CONFLICT,
+            email=payload.email,
+            reason="email_already_exists",
+        )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with this email already exists.",
         )
 
     user = User(
-        name=payload.name.strip(),
+        name=payload.name,
         email=payload.email,
         password_hash=hash_password(payload.password),
-        state=payload.state.strip(),
-        district=payload.district.strip(),
+        state=payload.state,
+        district=payload.district,
         preferred_language=payload.preferred_language,
         is_onboarded=False,
     )
@@ -69,14 +78,22 @@ def register(request: Request, payload: RegisterRequest, db: Session = Depends(g
     db.commit()
     db.refresh(user)
 
+    log_security_event(
+        "register_succeeded",
+        request=request,
+        status_code=status.HTTP_201_CREATED,
+        user_id=user.id,
+        email=user.email,
+    )
     token, _, expires_at = create_access_token(user.id, user.email, user.token_version)
     return AuthResponse(access_token=token, expires_at=expires_at, user=UserOut.model_validate(user))
 
 
 @router.post("/login", response_model=AuthResponse)
-@limiter.limit("30/minute")
+@limiter.limit("10/minute")
 def login(request: Request, payload: LoginRequest, db: Session = Depends(get_db)):
-    if settings.is_supabase_enabled:
+    active_settings = get_settings()
+    if active_settings.is_supabase_enabled:
         from app.services.supabase_rest import sb_select_one, sb_sign_in_password
 
         sb_auth = sb_sign_in_password(payload.email, payload.password)
@@ -88,6 +105,14 @@ def login(request: Request, payload: LoginRequest, db: Session = Depends(get_db)
                 expires_at = datetime.now(timezone.utc) + timedelta(
                     seconds=int(sb_auth.get("expires_in", 3600))
                 )
+                log_security_event(
+                    "login_succeeded",
+                    request=request,
+                    status_code=status.HTTP_200_OK,
+                    user_id=row["id"],
+                    email=payload.email,
+                    extra={"provider": "supabase"},
+                )
                 return AuthResponse(
                     access_token=access_token,
                     expires_at=expires_at,
@@ -96,17 +121,35 @@ def login(request: Request, payload: LoginRequest, db: Session = Depends(get_db)
 
     user = db.query(User).filter(User.email == payload.email).first()
     if not user or not verify_password(payload.password, user.password_hash):
+        log_security_event(
+            "login_failed",
+            level=logging.WARNING,
+            request=request,
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            email=payload.email,
+            reason="invalid_credentials",
+        )
+        request.state._auth_logged = True
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
         )
 
+    log_security_event(
+        "login_succeeded",
+        request=request,
+        status_code=status.HTTP_200_OK,
+        user_id=user.id,
+        email=user.email,
+        extra={"provider": "local"},
+    )
     token, _, expires_at = create_access_token(user.id, user.email, user.token_version)
     return AuthResponse(access_token=token, expires_at=expires_at, user=UserOut.model_validate(user))
 
 
 @router.post("/logout")
 def logout(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -116,6 +159,13 @@ def logout(
     if is_supabase_user(current_user):
         if credentials:
             sb_invalidate_token(credentials.credentials)
+        log_security_event(
+            "logout",
+            request=request,
+            status_code=status.HTTP_200_OK,
+            user_id=current_user.id,
+            extra={"provider": "supabase"},
+        )
         return {"message": "Logged out successfully.", "user_id": current_user.id}
 
     if credentials:
@@ -128,6 +178,13 @@ def logout(
             if not db.query(RevokedToken).filter(RevokedToken.jti_hash == jti_h).first():
                 db.add(RevokedToken(jti_hash=jti_h, expires_at=expires_at))
                 db.commit()
+    log_security_event(
+        "logout",
+        request=request,
+        status_code=status.HTTP_200_OK,
+        user_id=current_user.id,
+        extra={"provider": "local"},
+    )
     return {"message": "Logged out successfully.", "user_id": current_user.id}
 
 
@@ -174,22 +231,37 @@ def update_preferred_language(
 
 
 @router.post("/forgot-password")
-@limiter.limit("10/minute")
+@limiter.limit("5/minute")
 def forgot_password(request: Request, payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
+    active_settings = get_settings()
     user = db.query(User).filter(User.email == payload.email).first()
     dev_token = None
+    now = datetime.now(timezone.utc)
     if user:
+        # Invalidate any prior unused reset tokens for this account before issuing a fresh one
+        db.query(PasswordResetToken).filter(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+        ).update({"used_at": now}, synchronize_session=False)
+
         raw_token = generate_reset_token()
         reset_row = PasswordResetToken(
             user_id=user.id,
             token_hash=hash_token(raw_token),
-            expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+            expires_at=now + timedelta(minutes=30),
         )
         db.add(reset_row)
         db.commit()
-        if settings.APP_ENV == "development":
+        if active_settings.APP_ENV.strip().lower() == "development" and active_settings.DEBUG is True:
             dev_token = raw_token
 
+    log_security_event(
+        "password_reset_requested",
+        request=request,
+        status_code=status.HTTP_200_OK,
+        user_id=user.id if user else None,
+        email=payload.email,
+    )
     response = {
         "message": "If an account with that email exists, password reset instructions have been issued.",
     }
@@ -199,7 +271,7 @@ def forgot_password(request: Request, payload: ForgotPasswordRequest, db: Sessio
 
 
 @router.post("/reset-password")
-@limiter.limit("10/minute")
+@limiter.limit("5/minute")
 def reset_password(request: Request, payload: ResetPasswordRequest, db: Session = Depends(get_db)):
     now = datetime.now(timezone.utc)
     token_h = hash_token(payload.token)
@@ -212,18 +284,67 @@ def reset_password(request: Request, payload: ResetPasswordRequest, db: Session 
         .first()
     )
     if not row:
+        log_security_event(
+            "password_reset_failed",
+            level=logging.WARNING,
+            request=request,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            reason="invalid_or_used_token",
+        )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token.")
 
     exp = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
     if exp < now:
+        log_security_event(
+            "password_reset_failed",
+            level=logging.WARNING,
+            request=request,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            user_id=row.user_id,
+            reason="expired_token",
+        )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset token has expired.")
+
+    # Atomically claim this single-use token so concurrent replay cannot succeed
+    claimed = (
+        db.query(PasswordResetToken)
+        .filter(
+            PasswordResetToken.id == row.id,
+            PasswordResetToken.used_at.is_(None),
+        )
+        .update({"used_at": now}, synchronize_session=False)
+    )
+    if claimed != 1:
+        db.rollback()
+        log_security_event(
+            "password_reset_failed",
+            level=logging.WARNING,
+            request=request,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            user_id=row.user_id,
+            reason="concurrent_token_replay",
+        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token.")
 
     user = db.query(User).filter(User.id == row.user_id).first()
     if not user:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    # Invalidate any remaining unused reset tokens for this user and revoke all active JWTs
+    db.query(PasswordResetToken).filter(
+        PasswordResetToken.user_id == user.id,
+        PasswordResetToken.used_at.is_(None),
+    ).update({"used_at": now}, synchronize_session=False)
 
     user.password_hash = hash_password(payload.new_password)
     user.token_version += 1
-    row.used_at = now
     db.commit()
+
+    log_security_event(
+        "password_reset_completed",
+        request=request,
+        status_code=status.HTTP_200_OK,
+        user_id=user.id,
+    )
     return {"message": "Password updated successfully. Please sign in with your new password."}

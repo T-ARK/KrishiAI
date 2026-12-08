@@ -31,6 +31,7 @@
 cp .env.example .env
 ```
 Populate `SECRET_KEY`, `GROQ_API_KEY`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and optionally `GEMINI_API_KEY` / `OPENAI_API_KEY` / `DATA_GOV_API_KEY` in `.env` (never commit `.env` to git!).
+For Docker Compose, also set `POSTGRES_PASSWORD` to a long, URL-safe random value. The database port is intentionally not published to the host; only containers on the Compose network can reach PostgreSQL.
 
 > **Supabase Auth & Email Rate Limit Note**: Free-tier Supabase Auth projects limit outbound confirmation/reset emails (`429 over_email_send_rate_limit`). KrishiAI falls back cleanly to FastAPI `bcrypt` + JWT registration/login/reset routes when Supabase hits email quota limits, or you can configure Custom SMTP (Resend/Postmark/SES) in Supabase Auth Settings.
 
@@ -68,12 +69,19 @@ cd frontend && npm run build
 
 ## Deployment Configuration
 
+### Production Security, CORS & Backup Checklist
+- **Runtime Secrets & Env Hygiene**: Set `APP_ENV=production`, `DEBUG=false`, and a strong random `SECRET_KEY` (`openssl rand -hex 32`, `>= 32` chars). Never commit `.env` or `frontend/.env`, and rotate `GROQ_API_KEY` / `SECRET_KEY` immediately if a local `.env` file was ever shared or exposed.
+- **Build Isolation (`VITE_*`)**: `.dockerignore` and `.gcloudignore` exclude `**/.env*`, local `*.db` files, `tests/`, `__pycache__/`, and `.pytest_cache/`. Do not bake localhost `VITE_API_BASE_URL` values into production images (`Dockerfile` defaults `VITE_API_BASE_URL=""` for same-origin API requests).
+- **CORS (`CORS_ORIGINS` / `RENDER_EXTERNAL_URL`)**: In production, set `CORS_ORIGINS` explicitly to your `https://` origin(s) (never `*`), and omit `http://localhost:*` dev origins. On Render, `RENDER_EXTERNAL_URL` is automatically injected and included by `Settings.cors_origins_list`; still set `CORS_ORIGINS` if you attach a custom domain or external frontend.
+- **Trusted Proxies (`TRUSTED_PROXY_IPS`)**: Leave the default loopback/trusted proxy setting for direct local use. In production, configure only the proxy/load-balancer IP or CIDR ranges, and ensure the ingress overwrites `X-Forwarded-*` rather than forwarding client-supplied values.
+- **Database Backups**: Configure automated daily backups / Point-in-Time Recovery (PITR) on your managed Supabase PostgreSQL or Render Postgres instance (or scheduled `pg_dump` snapshots for self-hosted Postgres). Local SQLite (`krishiai_local.db`) and Docker Compose `pgdata` volumes do not include automated backups.
+
 ### Option 1: Render (`render.yaml` Blueprint / Web Service)
 KrishiAI includes [`render.yaml`](render.yaml) pointing to the multi-stage [`Dockerfile`](Dockerfile), bundling both the compiled React SPA and FastAPI backend in one origin (avoiding cross-origin CORS issues).
 
 1. Connect your GitHub repository in **Render Dashboard → New → Blueprint** (or **New Web Service → Docker**).
-2. Render automatically uses `Dockerfile`, sets `$PORT`, and checks `/health`.
-3. Add secret environment variables in Render (`GROQ_API_KEY`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, optional `DATABASE_URL` / `GEMINI_API_KEY` / `DATA_GOV_API_KEY`). FastAPI automatically injects public runtime Supabase config into the served SPA HTML so Auth works even on runtime-configured Docker builds.
+2. Render automatically uses `Dockerfile`, sets `$PORT` and `RENDER_EXTERNAL_URL`, and checks `/health`.
+3. Add secret environment variables in Render (`GROQ_API_KEY`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `CORS_ORIGINS` if using a custom HTTPS domain, and optional `DATABASE_URL` / `GEMINI_API_KEY` / `DATA_GOV_API_KEY`). FastAPI automatically injects public runtime Supabase config into the served SPA HTML so Auth works even on runtime-configured Docker builds.
 
 ### Option 2: Google Cloud Run
 ```bash
@@ -81,6 +89,6 @@ gcloud run deploy krishiai \
   --source . \
   --region asia-south1 \
   --allow-unauthenticated \
-  --set-env-vars "APP_ENV=production,AI_PROVIDER=auto,SUPABASE_URL=YOUR_SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY=YOUR_SUPABASE_KEY" \
+  --set-env-vars "APP_ENV=production,DEBUG=false,AI_PROVIDER=auto,CORS_ORIGINS=https://YOUR_SERVICE_URL,SUPABASE_URL=YOUR_SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY=YOUR_SUPABASE_KEY" \
   --set-secrets "SECRET_KEY=krishiai-secret-key:latest,GROQ_API_KEY=krishiai-groq-key:latest"
 ```

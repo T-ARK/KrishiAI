@@ -1,3 +1,9 @@
+# Render Blueprint — single-origin Docker deployment.
+# Production expectations:
+# 1. CORS: Render automatically injects RENDER_EXTERNAL_URL (appended by Settings.cors_origins_list).
+#    If using a custom HTTPS domain or separate frontend origin, set CORS_ORIGINS to explicit https:// origins (never '*').
+# 2. Backups: Configure automated daily backups / Point-in-Time Recovery (PITR) on Supabase PostgreSQL or Render Managed Postgres,
+#    plus periodic pg_dump off-cluster exports. Avoid ephemeral SQLite in production.
 services:
   - type: web
     name: krishiai
@@ -10,6 +16,12 @@ services:
     envVars:
       - key: APP_ENV
         value: production
+      - key: DEBUG
+        value: "false"
+      - key: CORS_ORIGINS
+        sync: false
+      - key: TRUSTED_PROXY_IPS
+        sync: false
       - key: AI_PROVIDER
         value: auto
       - key: GROQ_MODEL

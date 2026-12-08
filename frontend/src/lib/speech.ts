@@ -1,15 +1,10 @@
 import { SUPPORTED_LANGUAGE_OPTIONS, type LanguageCode } from './i18n'
 
-export function getSpeechLocale(lang: LanguageCode): string {
+function getSpeechLocale(lang: LanguageCode): string {
   return SUPPORTED_LANGUAGE_OPTIONS.find((l) => l.code === lang)?.speechLocale ?? 'en-IN'
 }
 
-export function isSpeechRecognitionSupported(): boolean {
-  if (typeof window === 'undefined') return false
-  return Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition)
-}
-
-export function isSpeechSynthesisSupported(): boolean {
+function isSpeechSynthesisSupported(): boolean {
   if (typeof window === 'undefined') return false
   return 'speechSynthesis' in window
 }

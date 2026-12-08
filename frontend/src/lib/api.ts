@@ -6,27 +6,73 @@ export const API_BASE_URL =
       ? 'http://localhost:8000'
       : ''
 
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/i
+const SAFE_BLOB_URL_RE = /^blob:(?:https?:\/\/[^\s"'<>]+|null\/[A-Za-z0-9-]+)$/i
+const SAFE_RELATIVE_ASSET_RE = /^\/(?:api\/files|uploads|images)\/[^\s\\]*$/
+
 export function resolveAssetUrl(pathOrUrl: string | null | undefined): string {
   if (!pathOrUrl) return ''
-  if (
-    pathOrUrl.startsWith('http://') ||
-    pathOrUrl.startsWith('https://') ||
-    pathOrUrl.startsWith('data:')
-  ) {
-    return pathOrUrl
+  const raw = pathOrUrl.trim()
+  if (!raw || /[\u0000-\u001F\u007F]/.test(raw)) return ''
+  if (raw.startsWith('//') || raw.startsWith('/\\')) return ''
+
+  if (/^data:/i.test(raw)) {
+    return SAFE_DATA_IMAGE_RE.test(raw) ? raw : ''
   }
-  return `${API_BASE_URL}${pathOrUrl}`
+
+  if (/^blob:/i.test(raw)) {
+    return SAFE_BLOB_URL_RE.test(raw) ? raw : ''
+  }
+
+  if (/^https?:/i.test(raw)) {
+    try {
+      const parsed = new URL(raw)
+      if (parsed.protocol === 'https:') {
+        return parsed.toString()
+      }
+      if (parsed.protocol === 'http:') {
+        const isSameOrigin =
+          typeof window !== 'undefined' && parsed.origin === window.location.origin
+        if (import.meta.env.DEV || isSameOrigin) {
+          return parsed.toString()
+        }
+      }
+    } catch {
+      return ''
+    }
+    return ''
+  }
+
+  if (SAFE_RELATIVE_ASSET_RE.test(raw)) {
+    if (raw.startsWith('/images/')) {
+      return raw
+    }
+    return `${API_BASE_URL}${raw}`
+  }
+
+  return ''
 }
 
+const TOKEN_STORAGE_KEY = 'krishiai_token'
+
 export function getToken(): string | null {
-  return localStorage.getItem('krishiai_token')
+  try {
+    return sessionStorage.getItem(TOKEN_STORAGE_KEY)
+  } catch {
+    return null
+  }
 }
 
 export function setToken(token: string | null) {
-  if (token) {
-    localStorage.setItem('krishiai_token', token)
-  } else {
-    localStorage.removeItem('krishiai_token')
+  try {
+    localStorage.removeItem(TOKEN_STORAGE_KEY)
+    if (token) {
+      sessionStorage.setItem(TOKEN_STORAGE_KEY, token)
+    } else {
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY)
+    }
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -57,23 +103,40 @@ const STATUS_FALLBACK_MESSAGES: Record<number, string> = {
   504: 'The server took too long to respond. Please retry.',
 }
 
+const HTML_TAG_RE = /^\s*<|<\/?[a-z][a-z0-9-]*(?:\s[^>]*)?>/i
+
+function sanitizeApiErrorText(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const normalized = raw.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!normalized || normalized.length > 600 || HTML_TAG_RE.test(raw)) {
+    return null
+  }
+  return normalized.length > 300 ? `${normalized.slice(0, 297)}...` : normalized
+}
+
 function formatApiError(status: number, data: any): string {
   if (Array.isArray(data?.detail)) {
     const msgs = data.detail
       .map((item: any) => {
-        if (typeof item === 'string') return item
+        if (typeof item === 'string') return sanitizeApiErrorText(item)
         const loc = Array.isArray(item?.loc) ? item.loc.slice(1).join('.') : ''
-        const msg = item?.msg || JSON.stringify(item)
+        const msg = sanitizeApiErrorText(item?.msg)
+        if (!msg) return null
         return loc ? `${loc}: ${msg}` : msg
       })
-      .filter(Boolean)
-    if (msgs.length) return msgs.join('; ')
+      .filter((m: unknown): m is string => typeof m === 'string' && m.length > 0)
+    if (msgs.length) {
+      const joined = msgs.join('; ')
+      return joined.length > 300 ? `${joined.slice(0, 297)}...` : joined
+    }
   }
-  if (typeof data?.detail === 'string' && data.detail.trim()) {
-    return data.detail
+  const detailText = sanitizeApiErrorText(data?.detail)
+  if (detailText) {
+    return detailText
   }
-  if (typeof data?.message === 'string' && data.message.trim()) {
-    return data.message
+  const msgText = sanitizeApiErrorText(data?.message)
+  if (msgText) {
+    return msgText
   }
   return STATUS_FALLBACK_MESSAGES[status] || `Request failed (${status}).`
 }
@@ -130,7 +193,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     try {
       data = JSON.parse(text)
     } catch {
-      data = { detail: text }
+      data = null
     }
   }
 
@@ -167,7 +230,7 @@ function uploadWithProgress<T>(
       try {
         data = xhr.responseText ? JSON.parse(xhr.responseText) : null
       } catch {
-        data = { detail: xhr.responseText }
+        data = null
       }
       if (xhr.status >= 200 && xhr.status < 300) {
         onProgress?.(100)

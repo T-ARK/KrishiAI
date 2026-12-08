@@ -7,6 +7,9 @@ interface ErrorBoundaryState {
   message: string
 }
 
+const GENERIC_ERROR_MESSAGE =
+  'An unexpected interface error occurred. Please reload KrishiAI to continue.'
+
 export class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
   ErrorBoundaryState
@@ -16,7 +19,9 @@ export class ErrorBoundary extends React.Component<
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
-      message: error?.message || 'An unexpected interface error occurred.',
+      message: import.meta.env.DEV
+        ? error?.message || GENERIC_ERROR_MESSAGE
+        : GENERIC_ERROR_MESSAGE,
     }
   }
 

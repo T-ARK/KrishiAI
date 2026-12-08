@@ -110,6 +110,7 @@ export function DashboardPage() {
   const alerts = alertsQuery.data || []
   const market = marketQuery.data
   const topCrops = cropRecQuery.data?.recommendations?.slice(0, 3) || []
+  const quickResultImageSrc = resolveAssetUrl(quickResult?.image_url)
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -397,9 +398,9 @@ export function DashboardPage() {
               <p className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300">
                 {quickResult.expert_consultation_warning}
               </p>
-              {quickResult.image_url && (
+              {quickResultImageSrc && (
                 <img
-                  src={resolveAssetUrl(quickResult.image_url)}
+                  src={quickResultImageSrc}
                   alt="Uploaded leaf"
                   className="mt-2 h-20 w-20 rounded-lg object-cover"
                 />

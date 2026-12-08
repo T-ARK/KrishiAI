@@ -45,7 +45,16 @@ export function AssistantPage() {
   }, [searchParams])
   const [attachedFile, setAttachedFile] = useState<File | null>(null)
   const [attachedPreview, setAttachedPreview] = useState<string | null>(null)
+  const attachedPreviewRef = useRef<string | null>(null)
   const [copiedId, setCopiedId] = useState<number | null>(null)
+
+  const replaceAttachedPreview = (nextUrl: string | null) => {
+    if (attachedPreviewRef.current && attachedPreviewRef.current !== nextUrl) {
+      URL.revokeObjectURL(attachedPreviewRef.current)
+    }
+    attachedPreviewRef.current = nextUrl
+    setAttachedPreview(nextUrl)
+  }
   const [speakingId, setSpeakingId] = useState<number | null>(null)
   const [isListening, setIsListening] = useState(false)
   const [voiceError, setVoiceError] = useState<string | null>(null)
@@ -82,7 +91,7 @@ export function AssistantPage() {
     onSuccess: (data) => {
       setInputText('')
       setAttachedFile(null)
-      setAttachedPreview(null)
+      replaceAttachedPreview(null)
       setActiveConvId(data.conversation_id)
       queryClient.invalidateQueries({ queryKey: ['ai-conversations'] })
       queryClient.invalidateQueries({ queryKey: ['ai-conversation', data.conversation_id] })
@@ -110,9 +119,12 @@ export function AssistantPage() {
 
   useEffect(() => {
     return () => {
-      if (attachedPreview) URL.revokeObjectURL(attachedPreview)
+      if (attachedPreviewRef.current) {
+        URL.revokeObjectURL(attachedPreviewRef.current)
+        attachedPreviewRef.current = null
+      }
     }
-  }, [attachedPreview])
+  }, [])
 
   const toggleVoiceInput = () => {
     setVoiceError(null)
@@ -166,6 +178,7 @@ export function AssistantPage() {
 
   const suggestions = tArray<string>('assistant.suggestions')
   const messages = detailQuery.data?.messages || []
+  const safeAttachedPreview = resolveAssetUrl(attachedPreview)
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -180,7 +193,7 @@ export function AssistantPage() {
               onClick={() => {
                 setActiveConvId(null)
                 setAttachedFile(null)
-                setAttachedPreview(null)
+                replaceAttachedPreview(null)
               }}
               className="gap-1"
             >
@@ -225,7 +238,7 @@ export function AssistantPage() {
             setActiveConvId(null)
             setInputText('')
             setAttachedFile(null)
-            setAttachedPreview(null)
+            replaceAttachedPreview(null)
           }}
           className="mt-4 w-full justify-start gap-2 text-slate-500"
         >
@@ -274,6 +287,7 @@ export function AssistantPage() {
           {messages.map((msg: any) => {
             const isUser = msg.role === 'user'
             const s = msg.structured_response
+            const safeMsgImage = resolveAssetUrl(msg.image_path)
             return (
               <div key={msg.id} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
                 <div
@@ -283,9 +297,9 @@ export function AssistantPage() {
                       : 'border border-slate-300 bg-[#F8FAFC] text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100'
                   }`}
                 >
-                  {msg.image_path && (
+                  {safeMsgImage && (
                     <img
-                      src={resolveAssetUrl(msg.image_path)}
+                      src={safeMsgImage}
                       alt="Attached crop"
                       className="mb-2.5 max-h-44 rounded-xl object-cover"
                     />
@@ -434,8 +448,8 @@ export function AssistantPage() {
           {attachedFile && (
             <div className="mb-2 flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
               <div className="flex items-center gap-2.5">
-                {attachedPreview && (
-                  <img src={attachedPreview} alt="Attachment preview" className="h-9 w-9 rounded-lg object-cover" />
+                {safeAttachedPreview && (
+                  <img src={safeAttachedPreview} alt="Attachment preview" className="h-9 w-9 rounded-lg object-cover" />
                 )}
                 <span>{attachedFile.name}</span>
               </div>
@@ -444,7 +458,7 @@ export function AssistantPage() {
                 aria-label="Remove attached image"
                 onClick={() => {
                   setAttachedFile(null)
-                  setAttachedPreview(null)
+                  replaceAttachedPreview(null)
                 }}
                 className="font-bold"
               >
@@ -494,7 +508,7 @@ export function AssistantPage() {
                     onChange={(e) => {
                       const file = e.target.files?.[0] || null
                       setAttachedFile(file)
-                      setAttachedPreview(file ? URL.createObjectURL(file) : null)
+                      replaceAttachedPreview(file ? URL.createObjectURL(file) : null)
                       e.target.value = ''
                     }}
                   />

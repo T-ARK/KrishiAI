@@ -7,6 +7,8 @@ enforces strict per-farmer data isolation without exposing any secret keys.
 
 from datetime import date, datetime
 import hashlib
+import logging
+import re
 import time
 from typing import Any, Optional
 
@@ -14,6 +16,9 @@ from fastapi import HTTPException, status
 import httpx
 
 from app.core.config import get_settings
+from app.core.security_log import log_security_event
+
+logger = logging.getLogger(__name__)
 
 _TOKEN_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _CACHE_TTL_SECONDS = 15.0
@@ -72,23 +77,21 @@ def _raise_for_supabase_error(resp: httpx.Response, action: str) -> None:
     if resp.status_code < 400:
         return
     if resp.status_code in (401, 403):
+        log_security_event(
+            "upstream_auth_denied",
+            level=logging.WARNING,
+            status_code=resp.status_code,
+            reason=f"supabase_{action}",
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Supabase session is invalid or unauthorized for this record.",
         )
-    detail = f"Supabase {action} failed ({resp.status_code})."
-    try:
-        err = resp.json()
-        if isinstance(err, dict) and (err.get("message") or err.get("error_description") or err.get("msg")):
-            detail = err.get("message") or err.get("error_description") or err.get("msg")
-    except Exception:
-        pass
-    raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail)
-
-
-def resolve_supabase_email(identifier: str) -> str:
-    """Normalize email identifier for Supabase Auth."""
-    return identifier.strip().lower()
+    logger.warning("Supabase %s failed with HTTP %s.", action, resp.status_code)
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail="Upstream data service could not complete the request. Please try again.",
+    )
 
 
 def is_supabase_user(user: Any) -> bool:
@@ -114,7 +117,7 @@ def sb_sign_in_password(identifier: str, password: str) -> Optional[dict[str, An
     settings = get_settings()
     if not settings.is_supabase_enabled:
         return None
-    email = resolve_supabase_email(identifier)
+    email = identifier.strip().lower()
     try:
         resp = _get_client().post(
             f"{_base_url()}/auth/v1/token",
@@ -175,9 +178,10 @@ def _request(method: str, path: str, action: str, **kwargs: Any) -> httpx.Respon
     try:
         resp = _get_client().request(method, f"{_base_url()}{path}", **kwargs)
     except httpx.RequestError as exc:
+        logger.warning("Supabase network error during %s (%s).", action, type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Supabase network error during {action}: {type(exc).__name__}.",
+            detail="Upstream data service is temporarily unavailable.",
         ) from exc
     _raise_for_supabase_error(resp, action)
     return resp
@@ -281,14 +285,57 @@ def sb_rpc(fn_name: str, token: str, payload: dict[str, Any]) -> Any:
     return resp.json()
 
 
+def sb_create_signed_url(
+    token: str,
+    object_path: str,
+    expires_in: int = 3600,
+) -> Optional[str]:
+    """Generate a private time-limited signed URL for a Supabase Storage object."""
+    settings = get_settings()
+    if not settings.is_supabase_enabled or not object_path:
+        return None
+    bucket = settings.SUPABASE_STORAGE_BUCKET.strip() or "plant-images"
+    clean_path = object_path.lstrip("/")
+    try:
+        resp = _get_client().post(
+            f"{_base_url()}/storage/v1/object/sign/{bucket}/{clean_path}",
+            headers=_headers(token=token),
+            json={"expiresIn": int(expires_in)},
+        )
+        if resp.status_code == 200:
+            signed_rel = (resp.json() or {}).get("signedURL") or ""
+            if signed_rel.startswith("http"):
+                return signed_rel
+            if signed_rel.startswith("/storage/v1"):
+                return f"{_base_url()}{signed_rel}"
+            if signed_rel.startswith("/"):
+                return f"{_base_url()}/storage/v1{signed_rel}"
+    except Exception:
+        return None
+    return None
+
+
+def sb_resign_storage_url(token: str, url: Optional[str], expires_in: int = 3600) -> Optional[str]:
+    """Re-sign stored Supabase storage URLs so private bucket objects stay accessible in history."""
+    if not url:
+        return url
+    bucket = get_settings().SUPABASE_STORAGE_BUCKET.strip() or "plant-images"
+    match = re.search(rf"/storage/v1/object/(?:sign|public)/{re.escape(bucket)}/([^?]+)", url)
+    if match:
+        signed = sb_create_signed_url(token, match.group(1), expires_in=expires_in)
+        if signed:
+            return signed
+    return url
+
+
 def sb_upload_plant_image(
     token: str,
     auth_user_id: str,
     safe_filename: str,
-    raw_bytes: bytes,
+    clean_jpeg_bytes: bytes,
     content_type: Optional[str] = None,
 ) -> Optional[str]:
-    """Upload a plant image into user-scoped Supabase Storage bucket and return its URL."""
+    """Upload EXIF-stripped JPEG bytes to user-scoped private Supabase Storage and return a signed URL."""
     settings = get_settings()
     if not settings.is_supabase_enabled:
         return None
@@ -301,13 +348,13 @@ def sb_upload_plant_image(
                 token=token,
                 extra={
                     "x-upsert": "true",
-                    "Content-Type": content_type or "image/jpeg",
+                    "Content-Type": "image/jpeg",
                 },
             ),
-            content=raw_bytes,
+            content=clean_jpeg_bytes,
         )
         if resp.status_code in (200, 201):
-            return f"{_base_url()}/storage/v1/object/public/{bucket}/{object_path}"
+            return sb_create_signed_url(token, object_path, expires_in=3600)
     except Exception:
         return None
     return None

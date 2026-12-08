@@ -17,7 +17,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.database import Base, EmbeddingVector
+from app.core.database import AuthUUID, Base, EmbeddingVector
 
 
 def utcnow() -> datetime:
@@ -30,6 +30,7 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    auth_user_id: Mapped[Optional[str]] = mapped_column(AuthUUID(), index=True, nullable=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -58,6 +59,7 @@ class FarmerProfile(Base):
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True, nullable=False
     )
+    auth_user_id: Mapped[Optional[str]] = mapped_column(AuthUUID(), index=True, nullable=True)
     farmer_name: Mapped[str] = mapped_column(String(120), nullable=False)
     state: Mapped[str] = mapped_column(String(100), nullable=False)
     district: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -84,6 +86,7 @@ class Farm(Base):
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
+    auth_user_id: Mapped[Optional[str]] = mapped_column(AuthUUID(), index=True, nullable=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     state: Mapped[str] = mapped_column(String(100), nullable=False)
     district: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -115,6 +118,7 @@ class Crop(Base):
     farm_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("farms.id", ondelete="CASCADE"), index=True, nullable=False
     )
+    auth_user_id: Mapped[Optional[str]] = mapped_column(AuthUUID(), index=True, nullable=True)
     crop_name: Mapped[str] = mapped_column(String(100), nullable=False)
     variety: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     season: Mapped[str] = mapped_column(String(40), nullable=False)
@@ -139,6 +143,7 @@ class Conversation(Base):
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
+    auth_user_id: Mapped[Optional[str]] = mapped_column(AuthUUID(), index=True, nullable=True)
     title: Mapped[str] = mapped_column(String(200), default="New Farming Consultation", nullable=False)
     language: Mapped[str] = mapped_column(String(10), default="en", nullable=False)
     crop_context: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
@@ -161,10 +166,11 @@ class Message(Base):
     conversation_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("conversations.id", ondelete="CASCADE"), index=True, nullable=False
     )
+    auth_user_id: Mapped[Optional[str]] = mapped_column(AuthUUID(), index=True, nullable=True)
     role: Mapped[str] = mapped_column(String(20), nullable=False)  # user | assistant
     content: Mapped[str] = mapped_column(Text, nullable=False)
     structured_response: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
-    image_path: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    image_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     language: Mapped[str] = mapped_column(String(10), default="en", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
@@ -183,11 +189,12 @@ class DiseaseAnalysis(Base):
     farm_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("farms.id", ondelete="SET NULL"), nullable=True
     )
+    auth_user_id: Mapped[Optional[str]] = mapped_column(AuthUUID(), index=True, nullable=True)
     crop_name: Mapped[str] = mapped_column(String(100), nullable=False)
     affected_part: Mapped[str] = mapped_column(String(60), nullable=False)
     symptoms_text: Mapped[str] = mapped_column(Text, nullable=False)
     image_filename: Mapped[str] = mapped_column(String(255), nullable=False)
-    image_url: Mapped[str] = mapped_column(String(255), nullable=False)
+    image_url: Mapped[str] = mapped_column(Text, nullable=False)
     possible_condition: Mapped[str] = mapped_column(String(160), nullable=False)
     confidence_level: Mapped[str] = mapped_column(String(20), nullable=False)
     confidence_score: Mapped[float] = mapped_column(Float, nullable=False)
@@ -210,6 +217,7 @@ class WeatherRecord(Base):
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
+    auth_user_id: Mapped[Optional[str]] = mapped_column(AuthUUID(), index=True, nullable=True)
     state: Mapped[str] = mapped_column(String(100), nullable=False)
     district: Mapped[str] = mapped_column(String(100), nullable=False)
     latitude: Mapped[float] = mapped_column(Float, nullable=False)
@@ -236,6 +244,7 @@ class FarmingAlert(Base):
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
+    auth_user_id: Mapped[Optional[str]] = mapped_column(AuthUUID(), index=True, nullable=True)
     alert_type: Mapped[str] = mapped_column(String(40), nullable=False)  # weather | crop_reminder | soil
     severity: Mapped[str] = mapped_column(String(20), nullable=False)  # info | warning | high
     title: Mapped[str] = mapped_column(String(180), nullable=False)
@@ -259,6 +268,7 @@ class CropRecommendation(Base):
     farm_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("farms.id", ondelete="SET NULL"), nullable=True
     )
+    auth_user_id: Mapped[Optional[str]] = mapped_column(AuthUUID(), index=True, nullable=True)
     input_params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     recommended_crops: Mapped[List[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
     engine_version: Mapped[str] = mapped_column(String(40), default="agronomy-v1", nullable=False)
@@ -277,6 +287,7 @@ class SoilRecord(Base):
     farm_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("farms.id", ondelete="SET NULL"), nullable=True
     )
+    auth_user_id: Mapped[Optional[str]] = mapped_column(AuthUUID(), index=True, nullable=True)
     crop_target: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     soil_type: Mapped[str] = mapped_column(String(80), nullable=False)
     soil_ph: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
@@ -331,6 +342,7 @@ class FarmingActivity(Base):
     crop_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("crops.id", ondelete="SET NULL"), nullable=True
     )
+    auth_user_id: Mapped[Optional[str]] = mapped_column(AuthUUID(), index=True, nullable=True)
     activity_type: Mapped[str] = mapped_column(String(60), nullable=False)
     title: Mapped[str] = mapped_column(String(180), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

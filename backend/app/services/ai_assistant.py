@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.data.crop_dataset import CROP_AGRONOMY_DATASET
 from app.models.models import FarmerProfile, User, WeatherRecord
-from app.schemas.schemas import StructuredAIResponse
+from app.schemas.schemas import StructuredAIResponse, strip_unsafe_markup
 from app.services.i18n_service import get_language_display_name
 from app.services.rag_service import retrieve_relevant_knowledge
 from app.services.translation_service import (
@@ -117,7 +117,6 @@ def _fetch_live_wikipedia_summary(topic: str) -> Optional[tuple[str, str]]:
                 return title, extract[:420]
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning("Optional Wikipedia reference lookup failed for %s: %s", topic, exc)
-        pass
     return None
 
 
@@ -561,15 +560,25 @@ FARMER QUESTION (Respond in {get_language_display_name(req_lang)}):
     if parsed:
         try:
             structured = StructuredAIResponse.model_validate(parsed)
+            structured = StructuredAIResponse(
+                crop=strip_unsafe_markup(structured.crop),
+                problem=strip_unsafe_markup(structured.problem),
+                possible_causes=[strip_unsafe_markup(x) for x in structured.possible_causes if strip_unsafe_markup(x)],
+                observations_needed=[strip_unsafe_markup(x) for x in structured.observations_needed if strip_unsafe_markup(x)],
+                recommendations=[strip_unsafe_markup(x) for x in structured.recommendations if strip_unsafe_markup(x)],
+                prevention=[strip_unsafe_markup(x) for x in structured.prevention if strip_unsafe_markup(x)],
+                confidence=structured.confidence,
+                expert_consultation_required=structured.expert_consultation_required,
+                sources=[strip_unsafe_markup(x) for x in structured.sources if strip_unsafe_markup(x)],
+            )
             if not structured.sources:
                 structured.sources = [f"{c['title']} ({c['source_name']})" for c in rag_chunks]
             summary = f"{structured.problem}. " + (
                 structured.recommendations[0] if structured.recommendations else ""
             )
-            return structured, summary.strip(), provider_used
+            return structured, strip_unsafe_markup(summary), provider_used
         except Exception:
             logger.exception("AI provider returned a response that failed schema validation.")
-            pass
 
     wiki_ref = None
     if detected_crop and detected_crop != "General / Multiple Crops":

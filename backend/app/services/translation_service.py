@@ -9,7 +9,6 @@ import httpx
 
 from app.services.i18n_service import LANGUAGE_METADATA
 
-BUILTIN_CORE_LANGS = {"en", "hi", "ml"}
 MAX_TRANSLATE_CHARS = 480
 
 

@@ -41,50 +41,6 @@ def compute_local_embedding(text: str, dim: int = EMBEDDING_DIM) -> List[float]:
     return [round(float(x), 6) for x in vec]
 
 
-def compute_embedding(text: str) -> List[float]:
-    """Use Gemini/OpenAI embeddings when configured, cleanly falling back to local 384-d hashing."""
-    settings = get_settings()
-    if settings.AI_PROVIDER in ("auto", "gemini") and settings.GEMINI_API_KEY:
-        try:
-            from google import genai
-            from google.genai import types
-
-            client = genai.Client(api_key=settings.GEMINI_API_KEY)
-            res = client.models.embed_content(
-                model=settings.GEMINI_EMBEDDING_MODEL,
-                contents=text,
-                config=types.EmbedContentConfig(output_dimensionality=EMBEDDING_DIM),
-            )
-            vals = list(res.embeddings[0].values)
-            arr = np.asarray(vals[:EMBEDDING_DIM], dtype=np.float32)
-            norm = float(np.linalg.norm(arr))
-            if norm > 0:
-                arr /= norm
-            return arr.tolist()
-        except Exception:
-            pass
-
-    if settings.AI_PROVIDER in ("auto", "openai") and settings.OPENAI_API_KEY:
-        try:
-            from openai import OpenAI
-
-            client = OpenAI(api_key=settings.OPENAI_API_KEY)
-            res = client.embeddings.create(
-                model=settings.OPENAI_EMBEDDING_MODEL,
-                input=text,
-                dimensions=EMBEDDING_DIM,
-            )
-            arr = np.asarray(res.data[0].embedding[:EMBEDDING_DIM], dtype=np.float32)
-            norm = float(np.linalg.norm(arr))
-            if norm > 0:
-                arr /= norm
-            return arr.tolist()
-        except Exception:
-            pass
-
-    return compute_local_embedding(text)
-
-
 def seed_knowledge_base(db: Session) -> int:
     """Ensure curated grounded agricultural knowledge chunks exist in the database."""
     existing_slugs = {row[0] for row in db.query(KnowledgeChunk.slug).all()}

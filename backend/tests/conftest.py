@@ -1,7 +1,6 @@
 """Pytest fixtures with isolated temporary SQLite database and TestClient."""
 
 import io
-from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
@@ -36,10 +35,13 @@ def db_session(test_db_engine):
 @pytest.fixture()
 def client(db_session, tmp_path, monkeypatch):
     from app.core import config
+    from app.core.rate_limit import limiter
 
+    limiter.reset()
     settings = config.get_settings()
     monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path / "uploads"))
     monkeypatch.setattr(settings, "APP_ENV", "development")
+    monkeypatch.setattr(settings, "DEBUG", False)
     monkeypatch.setattr(settings, "SUPABASE_URL", "")
     monkeypatch.setattr(settings, "SUPABASE_PUBLISHABLE_KEY", "")
     monkeypatch.setattr(settings, "GROQ_API_KEY", "")

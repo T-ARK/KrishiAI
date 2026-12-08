@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Path as ApiPath, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -90,8 +90,8 @@ def create_farm(
 
 @router.put("/{farm_id}", response_model=FarmOut)
 def update_farm(
-    farm_id: int,
     payload: FarmUpdate,
+    farm_id: int = ApiPath(..., gt=0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -122,7 +122,7 @@ def update_farm(
 
 @router.delete("/{farm_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_farm(
-    farm_id: int,
+    farm_id: int = ApiPath(..., gt=0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -201,7 +201,7 @@ def create_crop(
 
 @router.delete("/crops/{crop_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_crop(
-    crop_id: int,
+    crop_id: int = ApiPath(..., gt=0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -305,8 +305,8 @@ def create_activity(
 
 @router.patch("/activities/{activity_id}", response_model=ActivityOut)
 def update_activity_status(
-    activity_id: int,
     payload: ActivityUpdate,
+    activity_id: int = ApiPath(..., gt=0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -338,7 +338,7 @@ def update_activity_status(
 
 @router.delete("/activities/{activity_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_activity(
-    activity_id: int,
+    activity_id: int = ApiPath(..., gt=0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):

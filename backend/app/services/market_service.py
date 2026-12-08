@@ -156,7 +156,7 @@ async def fetch_market_prices(
                 if resp.status_code == 200:
                     records = resp.json().get("records") or []
                     now = datetime.now(timezone.utc)
-                    for idx, rec in enumerate(records):
+                    for rec in records:
                         try:
                             p_date_raw = rec.get("arrival_date", "")
                             try:

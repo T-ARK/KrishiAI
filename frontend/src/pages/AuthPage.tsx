@@ -96,12 +96,14 @@ export function AuthPage() {
         if (resetStage === 'request') {
           const res = await requestPasswordReset(email)
           setInfoMsg(
-            res.devResetToken
+            import.meta.env.DEV && res.devResetToken
               ? `${res.message} Development token: ${res.devResetToken}`
               : res.message,
           )
           if (!res.usesSupabaseLink) {
-            if (res.devResetToken) setResetToken(res.devResetToken)
+            if (import.meta.env.DEV && res.devResetToken) {
+              setResetToken(res.devResetToken)
+            }
             setResetStage('confirm')
           }
         } else {

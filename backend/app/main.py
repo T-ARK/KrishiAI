@@ -5,23 +5,26 @@ from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
+from urllib.parse import urlparse
 import uuid
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 import httpx
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIASGIMiddleware
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from slowapi.errors import RateLimitExceeded
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.routes import ai, alerts, auth, crops, dashboard, farmer, farms, market, plant, soil, weather
+from app.api.routes import ai, alerts, auth, crops, dashboard, farmer, farms, files, market, plant, soil, weather
 from app.core.config import get_settings
-from app.core.database import Base, SessionLocal, engine, ensure_pgvector_extension
+from app.core.database import Base, SessionLocal, engine, ensure_pgvector_extension, ensure_schema_columns
 from app.core.rate_limit import limiter
+from app.core.security_log import log_security_event
 import app.models  # noqa: F401
 from app.services.rag_service import seed_knowledge_base
 
@@ -29,16 +32,68 @@ settings = get_settings()
 logger = logging.getLogger(__name__)
 
 
+def _build_csp_header(active_settings) -> str:
+    """Build strict Content-Security-Policy header for SPA + FastAPI deployment."""
+    connect_sources = ["'self'", "https://*.supabase.co", "wss://*.supabase.co"]
+    img_sources = ["'self'", "blob:", "data:", "https:"]
+
+    sb_url = active_settings.SUPABASE_URL.strip()
+    if sb_url:
+        parsed = urlparse(sb_url)
+        if parsed.scheme and parsed.netloc:
+            connect_sources.append(f"{parsed.scheme}://{parsed.netloc}")
+            ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+            connect_sources.append(f"{ws_scheme}://{parsed.netloc}")
+
+    if not active_settings.is_production:
+        dev_http = ["http://localhost:*", "http://127.0.0.1:*"]
+        dev_ws = ["ws://localhost:*", "ws://127.0.0.1:*"]
+        connect_sources.extend(dev_http + dev_ws)
+        img_sources.extend(dev_http)
+
+    directives = [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' https://fonts.gstatic.com data:",
+        f"img-src {' '.join(dict.fromkeys(img_sources))}",
+        f"connect-src {' '.join(dict.fromkeys(connect_sources))}",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+    ]
+    return "; ".join(directives)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if settings.APP_ENV.lower() == "production" and (
-        settings.SECRET_KEY == "dev-insecure-change-me-before-production-deployment-krishiai"
-        or len(settings.SECRET_KEY) < 32
+    active_settings = get_settings()
+    if active_settings.is_production and (
+        active_settings.SECRET_KEY
+        in (
+            "dev-insecure-change-me-before-production-deployment-krishiai",
+            "dev-secret-change-in-production",
+        )
+        or len(active_settings.SECRET_KEY) < 32
     ):
         raise RuntimeError("Set SECRET_KEY to a unique random value of at least 32 characters in production.")
+    _ = active_settings.cors_origins_list
+    if active_settings.is_postgres:
+        from alembic import command
+        from alembic.config import Config
+
+        backend_dir = Path(__file__).resolve().parent.parent
+        cfg = Config(str(backend_dir / "alembic.ini"))
+        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+        cfg.set_main_option("sqlalchemy.url", active_settings.DATABASE_URL.replace("%", "%%"))
+        command.upgrade(cfg, "head")
+        if active_settings.is_supabase_enabled:
+            verify_supabase_rls()
     ensure_pgvector_extension()
     Base.metadata.create_all(bind=engine)
-    Path(settings.UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
+    ensure_schema_columns(engine)
+    Path(active_settings.UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
     with SessionLocal() as db:
         seed_knowledge_base(db)
     yield
@@ -49,37 +104,115 @@ app = FastAPI(
     version="1.0.0",
     description="AI-Powered Smart Farming Assistant Platform for Indian Farmers",
     lifespan=lifespan,
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
 )
 
 app.state.limiter = limiter
 
+# Registered inside-out: SlowAPIASGI -> CORS -> HTTPS redirect + Security Headers
+app.add_middleware(SlowAPIASGIMiddleware)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
 
+def verify_supabase_rls() -> None:
+    """Fail closed if Supabase tenant tables do not have RLS enabled and owner policies."""
+    user_scoped_tables = (
+        "users",
+        "farmer_profiles",
+        "farms",
+        "crops",
+        "conversations",
+        "messages",
+        "disease_analyses",
+        "weather_records",
+        "farming_alerts",
+        "crop_recommendations",
+        "soil_records",
+        "farming_activities",
+    )
+    all_tables = (*user_scoped_tables, "knowledge_chunks", "market_prices", "password_reset_tokens", "revoked_tokens")
+    with engine.connect() as connection:
+        for table_name in all_tables:
+            rls_enabled = connection.execute(
+                text(
+                    """
+                    SELECT c.relrowsecurity
+                    FROM pg_class c
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = 'public' AND c.relname = :table_name
+                    """
+                ),
+                {"table_name": table_name},
+            ).scalar()
+            if rls_enabled is not True:
+                raise RuntimeError(f"Supabase RLS is not enabled on public.{table_name}.")
+
+        for table_name in user_scoped_tables:
+            policy_count = connection.execute(
+                text(
+                    """
+                    SELECT count(*)
+                    FROM pg_policies
+                    WHERE schemaname = 'public'
+                      AND tablename = :table_name
+                      AND policyname IN (
+                        :select_policy, :insert_policy, :update_policy, :delete_policy
+                      )
+                    """
+                ),
+                {
+                    "table_name": table_name,
+                    "select_policy": f"{table_name}_owner_select",
+                    "insert_policy": f"{table_name}_owner_insert",
+                    "update_policy": f"{table_name}_owner_update",
+                    "delete_policy": f"{table_name}_owner_delete",
+                },
+            ).scalar()
+            if policy_count != 4:
+                raise RuntimeError(f"Supabase owner policies are incomplete on public.{table_name}.")
+
+
 @app.middleware("http")
-async def add_security_headers(request, call_next):
+async def enforce_https_and_security_headers(request: Request, call_next):
+    active_settings = get_settings()
+    if active_settings.is_production:
+        peer_host = request.client.host if request.client else ""
+        forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        use_https = request.url.scheme == "https"
+        if active_settings.is_trusted_proxy(peer_host) and forwarded_proto:
+            use_https = forwarded_proto == "https"
+        if not use_https and request.url.path != "/health":
+            https_url = request.url.replace(scheme="https")
+            return RedirectResponse(url=str(https_url), status_code=307)
+
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), geolocation=(), microphone=(self)")
+    response.headers.setdefault("Content-Security-Policy", _build_csp_header(active_settings))
+    if active_settings.is_production:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return response
 
-upload_path = Path(settings.UPLOAD_DIR)
-upload_path.mkdir(parents=True, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=str(upload_path)), name="uploads")
+
+Path(settings.UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
 
 app.include_router(auth.router)
 app.include_router(farmer.router)
 app.include_router(farms.router)
 app.include_router(ai.router)
 app.include_router(plant.router)
+app.include_router(files.router)
 app.include_router(weather.router)
 app.include_router(crops.router)
 app.include_router(soil.router)
@@ -89,23 +222,30 @@ app.include_router(dashboard.router)
 
 
 @app.get("/health")
+@limiter.exempt
 def health_check():
+    active_settings = get_settings()
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
     except SQLAlchemyError as exc:
         logger.error("Database health check failed (%s).", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Database is unavailable.") from exc
+    if active_settings.is_production:
+        return {
+            "status": "ok",
+            "service": active_settings.APP_NAME,
+        }
     return {
         "status": "ok",
-        "service": settings.APP_NAME,
-        "database_dialect": "postgresql" if settings.is_postgres else "sqlite",
-        "supabase_configured": settings.is_supabase_enabled,
-        "ai_provider": settings.AI_PROVIDER,
-        "groq_configured": bool(settings.GROQ_API_KEY),
-        "gemini_configured": bool(settings.GEMINI_API_KEY),
-        "openai_configured": bool(settings.OPENAI_API_KEY),
-        "agmarknet_configured": bool(settings.DATA_GOV_API_KEY),
+        "service": active_settings.APP_NAME,
+        "database_dialect": "postgresql" if active_settings.is_postgres else "sqlite",
+        "supabase_configured": active_settings.is_supabase_enabled,
+        "ai_provider": active_settings.AI_PROVIDER,
+        "groq_configured": bool(active_settings.GROQ_API_KEY),
+        "gemini_configured": bool(active_settings.GEMINI_API_KEY),
+        "openai_configured": bool(active_settings.OPENAI_API_KEY),
+        "agmarknet_configured": bool(active_settings.DATA_GOV_API_KEY),
     }
 
 
@@ -128,11 +268,12 @@ if static_frontend_dir is not None:
             return FileResponse(str(candidate))
         index_path = base_resolved / "index.html"
         html_content = index_path.read_text(encoding="utf-8")
+        active_settings = get_settings()
         runtime_json = json.dumps(
             {
-                "supabaseUrl": settings.SUPABASE_URL.strip(),
-                "supabasePublishableKey": settings.SUPABASE_PUBLISHABLE_KEY.strip(),
-                "storageBucket": settings.SUPABASE_STORAGE_BUCKET.strip(),
+                "supabaseUrl": active_settings.SUPABASE_URL.strip(),
+                "supabasePublishableKey": active_settings.SUPABASE_PUBLISHABLE_KEY.strip(),
+                "storageBucket": active_settings.SUPABASE_STORAGE_BUCKET.strip(),
             }
         ).replace("<", "\\u003c")
         script_tag = f'<script id="krishiai-runtime-config" type="application/json">{runtime_json}</script>'
@@ -157,10 +298,17 @@ def _error_payload(status_code: int, detail: str, error_code: str, extra: dict |
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail or "Request error")
-    return JSONResponse(
-        status_code=exc.status_code,
-        content=_error_payload(exc.status_code, detail, f"HTTP_{exc.status_code}"),
-    )
+    payload = _error_payload(exc.status_code, detail, f"HTTP_{exc.status_code}")
+    if exc.status_code in (401, 403) and not getattr(request.state, "_auth_logged", False):
+        log_security_event(
+            "auth_denied",
+            level=logging.WARNING,
+            request=request,
+            status_code=exc.status_code,
+            reason=f"http_{exc.status_code}",
+            request_id=payload["request_id"],
+        )
+    return JSONResponse(status_code=exc.status_code, content=payload)
 
 
 @app.exception_handler(RequestValidationError)
@@ -182,14 +330,20 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 @app.exception_handler(RateLimitExceeded)
 async def rate_limit_exception_handler(request: Request, exc: RateLimitExceeded):
-    return JSONResponse(
-        status_code=429,
-        content=_error_payload(
-            429,
-            "Too many requests in a short window. Please wait a few seconds and try again.",
-            "RATE_LIMIT_EXCEEDED",
-        ),
+    payload = _error_payload(
+        429,
+        "Too many requests in a short window. Please wait a few seconds and try again.",
+        "RATE_LIMIT_EXCEEDED",
     )
+    log_security_event(
+        "rate_limit_exceeded",
+        level=logging.WARNING,
+        request=request,
+        status_code=429,
+        reason="rate_limit_exceeded",
+        request_id=payload["request_id"],
+    )
+    return JSONResponse(status_code=429, content=payload)
 
 
 @app.exception_handler(SQLAlchemyError)
@@ -234,9 +388,10 @@ async def global_exception_handler(request: Request, exc: Exception):
         request.url.path,
         exc_info=(type(exc), exc, exc.__traceback__),
     )
+    active_settings = get_settings()
     detail = (
         str(exc) or "An unexpected error occurred."
-        if settings.DEBUG and settings.APP_ENV.lower() != "production"
+        if active_settings.DEBUG and not active_settings.is_production
         else "An unexpected internal error occurred. Please try again."
     )
     return JSONResponse(

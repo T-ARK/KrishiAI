@@ -1,10 +1,4 @@
-"""Multilingual helper loading centralized /locales/*.json definitions."""
-
-from functools import lru_cache
-import json
-from typing import Any
-
-from app.core.config import get_settings
+"""Multilingual language metadata helper for all 10 supported Indian languages."""
 
 LANGUAGE_METADATA = {
     "en": {"name": "English", "native_name": "English", "speech_code": "en-IN"},
@@ -18,21 +12,6 @@ LANGUAGE_METADATA = {
     "pa": {"name": "Punjabi", "native_name": "ਪੰਜਾਬੀ", "speech_code": "pa-IN"},
     "gu": {"name": "Gujarati", "native_name": "ગુજરાતી", "speech_code": "gu-IN"},
 }
-
-
-@lru_cache(maxsize=16)
-def load_locale(lang_code: str) -> dict[str, Any]:
-    settings = get_settings()
-    code = lang_code if lang_code in LANGUAGE_METADATA else "en"
-    path = settings.locales_dir / f"{code}.json"
-    if not path.exists():
-        path = settings.locales_dir / "en.json"
-    if not path.exists():
-        return {}
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
 
 
 def get_language_display_name(lang_code: str) -> str:

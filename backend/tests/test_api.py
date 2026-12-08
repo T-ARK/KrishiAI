@@ -109,7 +109,7 @@ def test_auth_password_validation_logout_and_isolation(client):
     )
     assert bad.status_code == 422
 
-    headers_a, user_a = _register_and_headers(client, "farmer_a@example.com")
+    headers_a, _ = _register_and_headers(client, "farmer_a@example.com")
     headers_b, _ = _register_and_headers(client, "farmer_b@example.com", state="Punjab", district="Ludhiana")
 
     # Onboarding Farmer A
@@ -631,3 +631,598 @@ def test_groq_chatbot_integration_mocked(client, monkeypatch):
     assert body["ai_mode"] == "groq:openai/gpt-oss-120b"
     assert body["structured"]["crop"] == "Wheat"
     assert body["structured"]["confidence"] == "high"
+
+
+def test_password_72_byte_limit_and_safe_verification(client):
+    from app.core.security import hash_password, verify_password
+
+    long_ascii = "Aa1" + "x" * 75
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Long Password Farmer",
+            "email": "longpwd@example.com",
+            "password": long_ascii,
+            "state": "Kerala",
+            "district": "Wayanad",
+        },
+    )
+    assert reg.status_code == 422
+
+    # Multi-byte UTF-8 under 72 chars but >72 bytes
+    multibyte_pwd = "Aa1" + "🌾" * 20
+    reg_mb = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Multibyte Farmer",
+            "email": "mbpwd@example.com",
+            "password": multibyte_pwd,
+            "state": "Kerala",
+            "district": "Wayanad",
+        },
+    )
+    assert reg_mb.status_code == 422
+
+    login_long = client.post(
+        "/api/auth/login",
+        json={"email": "longpwd@example.com", "password": long_ascii},
+    )
+    assert login_long.status_code == 422
+
+    hashed = hash_password("StrongPassword123")
+    assert verify_password(long_ascii, hashed) is False
+
+
+def test_password_reset_hardening_and_dev_token_gating(client, monkeypatch, caplog):
+    import logging
+    from app.core import config
+
+    settings = config.get_settings()
+    headers, _ = _register_and_headers(client, "reset_sec@example.com")
+
+    # 1. dev_reset_token must NOT be exposed when DEBUG=False even in development
+    monkeypatch.setattr(settings, "APP_ENV", "development")
+    monkeypatch.setattr(settings, "DEBUG", False)
+    forgot_hidden = client.post("/api/auth/forgot-password", json={"email": "reset_sec@example.com"})
+    assert forgot_hidden.status_code == 200
+    assert "dev_reset_token" not in forgot_hidden.json()
+
+    # 2. Must NOT be exposed in production even if DEBUG=True
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    monkeypatch.setattr(settings, "DEBUG", True)
+    forgot_prod = client.post(
+        "/api/auth/forgot-password",
+        json={"email": "reset_sec@example.com"},
+        headers={"x-forwarded-proto": "https"},
+    )
+    assert forgot_prod.status_code == 200
+    assert "dev_reset_token" not in forgot_prod.json()
+
+    # 3. In development + DEBUG=True, issuing a second token invalidates the first
+    monkeypatch.setattr(settings, "APP_ENV", "development")
+    monkeypatch.setattr(settings, "DEBUG", True)
+    with caplog.at_level(logging.INFO, logger="krishiai.security"):
+        r1 = client.post("/api/auth/forgot-password", json={"email": "reset_sec@example.com"})
+        r2 = client.post("/api/auth/forgot-password", json={"email": "reset_sec@example.com"})
+    tok1 = r1.json()["dev_reset_token"]
+    tok2 = r2.json()["dev_reset_token"]
+    assert tok1 != tok2
+    assert tok1 not in caplog.text and tok2 not in caplog.text
+
+    use_stale = client.post("/api/auth/reset-password", json={"token": tok1, "new_password": "NewPassword123"})
+    assert use_stale.status_code == 400
+
+    use_latest = client.post("/api/auth/reset-password", json={"token": tok2, "new_password": "NewPassword123"})
+    assert use_latest.status_code == 200
+
+    # Single-use replay must fail
+    replay = client.post("/api/auth/reset-password", json={"token": tok2, "new_password": "AnotherPassword123"})
+    assert replay.status_code == 400
+
+    # Pre-reset JWT must be invalidated by token_version bump
+    assert client.get("/api/auth/me", headers=headers).status_code == 401
+
+
+def test_xss_sanitization_and_strict_validation(client):
+    # XSS on registration name
+    bad_reg = client.post(
+        "/api/auth/register",
+        json={
+            "name": "<script>alert(1)</script>",
+            "email": "xss@example.com",
+            "password": "StrongPassword123",
+            "state": "Kerala",
+            "district": "Wayanad",
+        },
+    )
+    assert bad_reg.status_code == 422
+
+    # Whitespace-only name must fail min_length after strip
+    ws_reg = client.post(
+        "/api/auth/register",
+        json={
+            "name": "   ",
+            "email": "ws@example.com",
+            "password": "StrongPassword123",
+            "state": "Kerala",
+            "district": "Wayanad",
+        },
+    )
+    assert ws_reg.status_code == 422
+
+    headers, _ = _register_and_headers(client, "valid_farmer@example.com")
+
+    # XSS and unbounded fields on AI chat
+    assert (
+        client.post(
+            "/api/ai/chat",
+            headers=headers,
+            json={"message": '<img src=x onerror="alert(1)">'},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/ai/chat",
+            headers=headers,
+            json={"message": "Rice advice", "crop_context": "x" * 101},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/ai/chat",
+            headers=headers,
+            json={"message": "Rice advice", "language": "xx"},
+        ).status_code
+        == 422
+    )
+
+    # Normal agricultural inequality must still pass
+    ok_math = client.post(
+        "/api/ai/chat",
+        headers=headers,
+        json={"message": "My soil pH < 5.5 and temperature > 32C for rice", "language": "en"},
+    )
+    assert ok_math.status_code == 200
+
+    # Valid Whole Year season & planned/completed activity statuses work; invalid enums rejected
+    farm_res = client.post(
+        "/api/farms",
+        headers=headers,
+        json={
+            "name": "North Plot",
+            "state": "Kerala",
+            "district": "Wayanad",
+            "area_acres": 2.0,
+            "soil_type": "Laterite",
+            "irrigation_type": "Rainfed",
+        },
+    )
+    assert farm_res.status_code == 201
+    farm_id = farm_res.json()["id"]
+
+    crop_ok = client.post(
+        "/api/farms/crops",
+        headers=headers,
+        json={"farm_id": farm_id, "crop_name": "Coconut", "season": "Whole Year", "growth_stage": "vegetative"},
+    )
+    assert crop_ok.status_code == 201
+
+    crop_bad_season = client.post(
+        "/api/farms/crops",
+        headers=headers,
+        json={"farm_id": farm_id, "crop_name": "Coconut", "season": "InvalidSeason"},
+    )
+    assert crop_bad_season.status_code == 422
+
+    act_bad_status = client.post(
+        "/api/farms/activities",
+        headers=headers,
+        json={"activity_type": "Irrigation", "title": "Check drip", "status": "hacked_status"},
+    )
+    assert act_bad_status.status_code == 422
+
+    # Unbounded query param rejected
+    assert client.get("/api/market/prices?state=" + ("a" * 105), headers=headers).status_code == 422
+
+
+def test_file_upload_hardening_and_protected_file_serving(client, monkeypatch):
+    import io
+    from PIL import Image
+    from app.core import config
+
+    headers_a, _ = _register_and_headers(client, "file_a@example.com")
+    headers_b, _ = _register_and_headers(client, "file_b@example.com")
+
+    # Spoofed extension with valid image MIME must fail (or check)
+    leaf_bytes = make_test_leaf_image_bytes(yellow_spots=True)
+    bad_ext = client.post(
+        "/api/plant/analyze",
+        headers=headers_a,
+        data={"crop_name": "Pepper", "affected_part": "Leaf", "symptoms_text": "Yellowing"},
+        files={"image": ("payload.exe", leaf_bytes, "image/png")},
+    )
+    assert bad_ext.status_code == 400
+
+    # Spoofed MIME with valid extension must fail
+    bad_mime = client.post(
+        "/api/plant/analyze",
+        headers=headers_a,
+        data={"crop_name": "Pepper", "affected_part": "Leaf", "symptoms_text": "Yellowing"},
+        files={"image": ("leaf.jpg", leaf_bytes, "text/html")},
+    )
+    assert bad_mime.status_code == 400
+
+    # Oversized upload (>5MB) returns 413
+    settings = config.get_settings()
+    monkeypatch.setattr(settings, "MAX_UPLOAD_SIZE_MB", 1)
+    too_big = b"\xff\xd8\xff" + (b"0" * (1024 * 1024 + 100))
+    big_res = client.post(
+        "/api/plant/analyze",
+        headers=headers_a,
+        data={"crop_name": "Pepper", "affected_part": "Leaf", "symptoms_text": "Spots"},
+        files={"image": ("big.jpg", too_big, "image/jpeg")},
+    )
+    assert big_res.status_code == 413
+    monkeypatch.setattr(settings, "MAX_UPLOAD_SIZE_MB", 5)
+
+    # Create JPEG with EXIF GPS tag and verify EXIF is stripped on stored file
+    exif_img = Image.new("RGB", (128, 128), (50, 140, 50))
+    exif = exif_img.getexif()
+    exif[0x010F] = "SecretCameraMake"
+    exif_buf = io.BytesIO()
+    exif_img.save(exif_buf, format="JPEG", exif=exif)
+
+    ok_res = client.post(
+        "/api/plant/analyze",
+        headers=headers_a,
+        data={"crop_name": "Black Pepper", "affected_part": "Leaf", "symptoms_text": "Yellow spots"},
+        files={"image": ("pepper.jpg", exif_buf.getvalue(), "image/jpeg")},
+    )
+    assert ok_res.status_code == 201, ok_res.text
+    body = ok_res.json()
+    fname = body["image_filename"]
+    signed_url = body["image_url"]
+    assert signed_url.startswith(f"/api/files/{fname}?")
+
+    # Public /uploads mount must be gone (404)
+    assert client.get(f"/uploads/{fname}").status_code == 404
+
+    # Unauthenticated /api/files without sig must return 401
+    assert client.get(f"/api/files/{fname}").status_code == 401
+
+    # Tampered signature must return 403
+    assert client.get(f"{signed_url}tamper").status_code == 403
+
+    # User B Bearer token cannot access User A's file (403)
+    assert client.get(f"/api/files/{fname}", headers=headers_b).status_code == 403
+
+    # Owner Bearer token and valid signed URL succeed with EXIF stripped
+    owner_file = client.get(f"/api/files/{fname}", headers=headers_a)
+    assert owner_file.status_code == 200
+    assert owner_file.headers.get("x-content-type-options") == "nosniff"
+    served_img = Image.open(io.BytesIO(owner_file.content))
+    assert 0x010F not in served_img.getexif()
+
+    signed_file = client.get(signed_url)
+    assert signed_file.status_code == 200
+
+
+def test_rate_limiting_per_ip_and_per_user_and_security_logging(client, monkeypatch, caplog):
+    import logging
+    from app.core import config
+
+    settings = config.get_settings()
+    monkeypatch.setattr(settings, "RATE_LIMIT_AI", "2/minute")
+
+    # 1. Login rate limit (10/minute) + failed login security log
+    with caplog.at_level(logging.INFO, logger="krishiai.security"):
+        for _ in range(10):
+            r = client.post("/api/auth/login", json={"email": "nobody@example.com", "password": "WrongPassword1"})
+            assert r.status_code == 401
+        r11 = client.post("/api/auth/login", json={"email": "nobody@example.com", "password": "WrongPassword1"})
+        assert r11.status_code == 429
+
+    assert "login_failed" in caplog.text
+    assert "rate_limit_exceeded" in caplog.text
+    assert "WrongPassword1" not in caplog.text
+
+    # 2. Register rate limit (5/minute)
+    from app.core.rate_limit import limiter
+
+    limiter.reset()
+    for i in range(5):
+        r = client.post(
+            "/api/auth/register",
+            json={
+                "name": f"Farmer {i}",
+                "email": f"rl{i}@example.com",
+                "password": "StrongPassword123",
+                "state": "Kerala",
+                "district": "Wayanad",
+            },
+        )
+        assert r.status_code == 201
+    r6 = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Farmer 6",
+            "email": "rl6@example.com",
+            "password": "StrongPassword123",
+            "state": "Kerala",
+            "district": "Wayanad",
+        },
+    )
+    assert r6.status_code == 429
+
+    # 3. Forgot-password and reset-password rate limits (5/minute)
+    limiter.reset()
+    for _ in range(5):
+        assert client.post("/api/auth/forgot-password", json={"email": "rl0@example.com"}).status_code == 200
+    assert client.post("/api/auth/forgot-password", json={"email": "rl0@example.com"}).status_code == 429
+
+    limiter.reset()
+    for _ in range(5):
+        r_rst = client.post(
+            "/api/auth/reset-password",
+            json={"token": "x" * 24, "new_password": "StrongPassword123"},
+        )
+        assert r_rst.status_code == 400
+    assert (
+        client.post(
+            "/api/auth/reset-password",
+            json={"token": "x" * 24, "new_password": "StrongPassword123"},
+        ).status_code
+        == 429
+    )
+
+    # 4. AI chat rate limit per user & per IP (2/minute)
+    limiter.reset()
+    tok_res = client.post("/api/auth/login", json={"email": "rl0@example.com", "password": "StrongPassword123"})
+    headers_0 = {"Authorization": f"Bearer {tok_res.json()['access_token']}"}
+    assert client.post("/api/ai/chat", headers=headers_0, json={"message": "Rice care 1"}).status_code == 200
+    assert client.post("/api/ai/chat", headers=headers_0, json={"message": "Rice care 2"}).status_code == 200
+    assert client.post("/api/ai/chat", headers=headers_0, json={"message": "Rice care 3"}).status_code == 429
+
+
+def test_production_headers_https_cors_and_minimal_health(client, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    import httpx
+    import pytest
+    from app.core import config
+    from app.services import supabase_rest
+
+    settings = config.get_settings()
+
+    # Wildcard CORS must be rejected
+    with pytest.raises(ValueError):
+        config.Settings(CORS_ORIGINS="*")
+
+    # Production CORS drops localhost defaults unless explicitly configured
+    prod_cfg = config.Settings(
+        APP_ENV="production",
+        SECRET_KEY="x" * 40,
+        CORS_ORIGINS=config.DEFAULT_DEV_CORS_ORIGINS,
+        RENDER_EXTERNAL_URL="https://krishiai.onrender.com",
+    )
+    assert prod_cfg.cors_origins_list == ["https://krishiai.onrender.com"]
+
+    # Production HTTPS redirect, HSTS, CSP, and minimal /health
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+
+    http_req = client.get("/api/locations", headers={"x-forwarded-proto": "http"}, follow_redirects=False)
+    assert http_req.status_code == 307
+    assert http_req.headers["location"].startswith("https://")
+
+    spoofed_https = client.get("/api/locations", headers={"x-forwarded-proto": "https"}, follow_redirects=False)
+    assert spoofed_https.status_code == 307
+
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    with TestClient(app, base_url="https://testserver") as https_client:
+        https_req = https_client.get("/api/locations")
+    assert https_req.status_code == 200
+    assert "strict-transport-security" in https_req.headers
+    csp = https_req.headers.get("content-security-policy", "")
+    assert "script-src 'self'" in csp
+    assert "object-src 'none'" in csp
+    assert "frame-ancestors 'none'" in csp
+
+    health_prod = client.get("/health")
+    assert health_prod.status_code == 200
+    assert health_prod.json() == {"status": "ok", "service": settings.APP_NAME}
+
+    # Verify /docs, /redoc, /openapi.json are disabled when app boots in production
+    env = os.environ.copy()
+    env["APP_ENV"] = "production"
+    env["SECRET_KEY"] = "x" * 40
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from app.main import app; assert app.docs_url is None and app.redoc_url is None and app.openapi_url is None",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert proc.returncode == 0
+
+    # Verify Supabase 502 error does not forward raw upstream DB/PostgREST error messages
+    # and sb_upload_plant_image returns a private signed URL
+    def sb_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/rest/v1/"):
+            return httpx.Response(500, json={"message": "relation public.secret_internal_col does not exist"})
+        if request.url.path.startswith("/storage/v1/object/sign/"):
+            return httpx.Response(200, json={"signedURL": "/object/sign/plant-images/uid/leaf.jpg?token=signed123"})
+        if request.url.path.startswith("/storage/v1/object/"):
+            assert request.headers.get("Content-Type") == "image/jpeg"
+            return httpx.Response(200, json={"Key": "plant-images/uid/leaf.jpg"})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(settings, "SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test_key")
+    monkeypatch.setattr(supabase_rest, "_CLIENT", httpx.Client(transport=httpx.MockTransport(sb_handler)))
+    with pytest.raises(Exception) as exc_info:
+        supabase_rest.sb_select("farms", "tok")
+    assert "secret_internal_col" not in str(exc_info.value)
+
+    signed = supabase_rest.sb_upload_plant_image("tok", "uid-1", "plant_abc.jpg", b"jpegbytes", "image/png")
+    assert signed == "https://example.supabase.co/storage/v1/object/sign/plant-images/uid/leaf.jpg?token=signed123"
+
+
+def test_alembic_migrations_and_rls_sql_present(tmp_path, monkeypatch):
+    from pathlib import Path
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, inspect
+    from app.core import config
+
+    backend_dir = Path(__file__).resolve().parent.parent
+    rls_sql = (backend_dir / "supabase" / "rls_policies.sql").read_text(encoding="utf-8")
+    for tbl in (
+        "users",
+        "farmer_profiles",
+        "farms",
+        "crops",
+        "conversations",
+        "messages",
+        "disease_analyses",
+        "weather_records",
+        "farming_alerts",
+        "crop_recommendations",
+        "soil_records",
+        "market_prices",
+        "farming_activities",
+        "knowledge_chunks",
+        "password_reset_tokens",
+        "revoked_tokens",
+    ):
+        assert f"public.{tbl} ENABLE ROW LEVEL SECURITY" in rls_sql
+
+    mig_db = tmp_path / "alembic_test.db"
+    settings = config.get_settings()
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{mig_db}")
+    cfg = Config(str(backend_dir / "alembic.ini"))
+    cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{mig_db}")
+    command.upgrade(cfg, "head")
+
+    engine = create_engine(f"sqlite:///{mig_db}")
+    inspector = inspect(engine)
+    assert "auth_user_id" in {c["name"] for c in inspector.get_columns("farms")}
+    assert "auth_user_id" in {c["name"] for c in inspector.get_columns("messages")}
+    assert "ALTER TABLE public.messages ALTER COLUMN image_path TYPE TEXT" in rls_sql
+    assert "ALTER TABLE public.disease_analyses ALTER COLUMN image_url TYPE TEXT" in rls_sql
+
+
+def test_legacy_db_schema_sync_text_urls_and_supabase_local_fallback_signing(tmp_path):
+    from datetime import datetime, timezone
+    from sqlalchemy import create_engine, inspect, text
+    from sqlalchemy.orm import sessionmaker
+    from app.api.routes.ai import _sign_message_image
+    from app.api.routes.plant import _sign_analysis_image
+    from app.core.database import USER_SCOPED_TABLES, ensure_schema_columns
+    from app.models.models import DiseaseAnalysis, Message, User
+
+    # 1. Verify ORM URL columns are unbounded Text (for >255-char Supabase signed URLs)
+    assert DiseaseAnalysis.__table__.c.image_url.type.__class__.__name__ == "Text"
+    assert Message.__table__.c.image_path.type.__class__.__name__ == "Text"
+
+    # 2. Simulate pre-existing legacy SQLite DB missing auth_user_id columns
+    legacy_db = tmp_path / "legacy.db"
+    eng = create_engine(f"sqlite:///{legacy_db}", connect_args={"check_same_thread": False})
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(120), email VARCHAR(255), "
+                "password_hash VARCHAR(255), state VARCHAR(100), district VARCHAR(100), "
+                "preferred_language VARCHAR(10), is_onboarded BOOLEAN, token_version INTEGER, "
+                "created_at DATETIME, updated_at DATETIME)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO users (id, name, email, password_hash, state, district, preferred_language, is_onboarded, token_version) "
+                "VALUES (1, 'Legacy Farmer', 'legacy@example.com', 'hash', 'Kerala', 'Wayanad', 'en', 0, 1)"
+            )
+        )
+        for tbl in USER_SCOPED_TABLES:
+            if tbl != "users":
+                conn.execute(text(f"CREATE TABLE {tbl} (id INTEGER PRIMARY KEY)"))
+
+    ensure_schema_columns(eng)
+    ensure_schema_columns(eng)  # idempotent second run
+    insp = inspect(eng)
+    for tbl in USER_SCOPED_TABLES:
+        assert "auth_user_id" in {c["name"] for c in insp.get_columns(tbl)}
+
+    Session = sessionmaker(bind=eng)
+    with Session() as db:
+        u = db.query(User).first()
+        assert u is not None and u.email == "legacy@example.com"
+
+    # 3. Verify Supabase user falling back to local /api/files/... gets HMAC-signed URLs
+    sb_user = User(
+        id=42,
+        name="SB Farmer",
+        email="sb@example.com",
+        password_hash="supabase-managed",
+        state="Kerala",
+        district="Wayanad",
+        preferred_language="en",
+        is_onboarded=True,
+        token_version=1,
+        created_at=datetime.now(timezone.utc),
+    )
+    sb_user._supabase_token = "tok"
+    sb_user._auth_user_id = "11111111-1111-4111-8111-111111111111"
+    sb_user._supabase_user_id = 42
+
+    local_path = "/api/files/plant_" + ("a" * 32) + ".jpg"
+    analysis_out = _sign_analysis_image(
+        {
+            "id": 1,
+            "crop_name": "Pepper",
+            "affected_part": "Leaf",
+            "symptoms_text": "Spots",
+            "image_filename": "plant_" + ("a" * 32) + ".jpg",
+            "image_url": local_path,
+            "possible_condition": "Leaf Spot",
+            "confidence_level": "medium",
+            "confidence_score": 0.7,
+            "visual_metrics": {},
+            "detected_symptoms": [],
+            "possible_causes": [],
+            "recommended_next_steps": [],
+            "prevention_guidance": [],
+            "expert_consultation_warning": "Consult KVK",
+            "analysis_mode": "opencv-sklearn-cv",
+            "created_at": datetime.now(timezone.utc),
+        },
+        sb_user,
+    )
+    assert analysis_out.image_url.startswith(local_path + "?uid=42&exp=")
+    assert "&sig=" in analysis_out.image_url
+
+    msg_out = _sign_message_image(
+        {
+            "id": 2,
+            "conversation_id": 1,
+            "role": "user",
+            "content": "Check leaf",
+            "structured_response": None,
+            "image_path": local_path,
+            "language": "en",
+            "created_at": datetime.now(timezone.utc),
+        },
+        sb_user,
+    )
+    assert msg_out.image_path is not None
+    assert msg_out.image_path.startswith(local_path + "?uid=42&exp=")
+    assert "&sig=" in msg_out.image_path
