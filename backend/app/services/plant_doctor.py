@@ -507,7 +507,7 @@ async def analyze_plant_image(
 
             buf = io.BytesIO()
             pil_img.save(buf, format="JPEG", quality=85)
-            lang_label = get_language_display_name(lang)
+            lang_label = get_language_display_name(req_lang)
             prompt = (
                 f"Respond in {lang_label} for all user-facing values.\n"
                 f"Analyze this {crop_name} ({affected_part}) plant image.\n"
@@ -548,7 +548,7 @@ async def analyze_plant_image(
         try:
             import httpx
 
-            lang_label = get_language_display_name(lang)
+            lang_label = get_language_display_name(req_lang)
             prompt = (
                 f"Respond strictly in {lang_label} for all string values.\n"
                 f"Summarize visual plant screening for {crop_name} ({affected_part}).\n"
@@ -598,11 +598,12 @@ async def analyze_plant_image(
 
     expert_warning = EXPERT_WARNINGS[lang]
     if req_lang not in ("en", "hi", "ml"):
-        possible_condition = translate_from_english(possible_condition, req_lang)
-        detected_symptoms = translate_list_from_english(detected_symptoms, req_lang)
-        possible_causes = translate_list_from_english(possible_causes, req_lang)
-        next_steps = translate_list_from_english(next_steps, req_lang)
-        prevention = translate_list_from_english(prevention, req_lang)
+        if analysis_mode == "opencv-sklearn-cv":
+            possible_condition = translate_from_english(possible_condition, req_lang)
+            detected_symptoms = translate_list_from_english(detected_symptoms, req_lang)
+            possible_causes = translate_list_from_english(possible_causes, req_lang)
+            next_steps = translate_list_from_english(next_steps, req_lang)
+            prevention = translate_list_from_english(prevention, req_lang)
         expert_warning = translate_from_english(expert_warning, req_lang)
 
     return {

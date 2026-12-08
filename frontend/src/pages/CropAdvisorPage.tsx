@@ -10,13 +10,13 @@ import {
   YAxis,
 } from 'recharts'
 import { AlertCircle, CloudSun, Sprout } from 'lucide-react'
-import { Badge, Button, Card, CardHeader, CardTitle, Input, Select } from '@/components/ui/primitives'
+import { Badge, Button, Card, CardHeader, CardTitle, DistrictSelect, Input, Select } from '@/components/ui/primitives'
 import { SpeederLoader } from '@/components/ui/SpeederLoader'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n'
 import { useIndianLocations } from '@/lib/locations'
-import { IRRIGATION_TYPES, SOIL_TYPES } from '@/lib/utils'
+import { GROWING_SEASONS, IRRIGATION_TYPES, SOIL_TYPES, getCurrentIndianSeason } from '@/lib/utils'
 
 export function CropAdvisorPage() {
   const { user } = useAuth()
@@ -27,7 +27,7 @@ export function CropAdvisorPage() {
   const [stateVal, setStateVal] = useState(user?.state || 'Kerala')
   const [districtVal, setDistrictVal] = useState(user?.district || 'Wayanad')
   const [soilType, setSoilType] = useState('Laterite')
-  const [season, setSeason] = useState('Kharif')
+  const [season, setSeason] = useState<string>(getCurrentIndianSeason())
   const [irrigation, setIrrigation] = useState('Moderate')
   const [farmSize, setFarmSize] = useState('2.5')
   const [soilPh, setSoilPh] = useState('6.0')
@@ -119,18 +119,13 @@ export function CropAdvisorPage() {
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold">{t('auth.district')}</label>
-              <Input
-                list="crop-advisor-districts"
-                required
+              <DistrictSelect
+                state={stateVal}
+                statesMap={states}
                 value={districtVal}
-                onChange={(e) => setDistrictVal(e.target.value)}
-                placeholder={t('auth.district')}
+                onChange={setDistrictVal}
+                ariaLabel={t('auth.district')}
               />
-              <datalist id="crop-advisor-districts">
-                {(states[stateVal] || []).map((d) => (
-                  <option key={d} value={d} />
-                ))}
-              </datalist>
             </div>
           </div>
 
@@ -148,7 +143,7 @@ export function CropAdvisorPage() {
             <div>
               <label className="mb-1 block text-xs font-semibold">{t('cropAdvisor.season')}</label>
               <Select value={season} onChange={(e) => setSeason(e.target.value)}>
-                {['Kharif', 'Rabi', 'Zaid', 'Perennial', 'All'].map((s) => (
+                {GROWING_SEASONS.map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>

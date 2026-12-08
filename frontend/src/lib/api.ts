@@ -32,10 +32,50 @@ export function setToken(token: string | null) {
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  code?: string
+  requestId?: string
+  constructor(status: number, message: string, code?: string, requestId?: string) {
     super(message)
     this.status = status
+    this.code = code
+    this.requestId = requestId
   }
+}
+
+const STATUS_FALLBACK_MESSAGES: Record<number, string> = {
+  400: 'Please verify your entered values and try again.',
+  401: 'Your session has expired or credentials are invalid. Please sign in again.',
+  403: 'You do not have permission to perform this action.',
+  404: 'The requested record or resource was not found.',
+  409: 'A record with this information already exists.',
+  413: 'Uploaded file exceeds the maximum allowed size limit.',
+  422: 'Some form fields need correction before continuing.',
+  429: 'Too many requests in a short window. Please wait a few seconds and try again.',
+  500: 'An unexpected server error occurred. Please try again shortly.',
+  502: 'An upstream agricultural data service is temporarily unavailable.',
+  503: 'Service temporarily busy or database unavailable. Please retry in a moment.',
+  504: 'The server took too long to respond. Please retry.',
+}
+
+function formatApiError(status: number, data: any): string {
+  if (Array.isArray(data?.detail)) {
+    const msgs = data.detail
+      .map((item: any) => {
+        if (typeof item === 'string') return item
+        const loc = Array.isArray(item?.loc) ? item.loc.slice(1).join('.') : ''
+        const msg = item?.msg || JSON.stringify(item)
+        return loc ? `${loc}: ${msg}` : msg
+      })
+      .filter(Boolean)
+    if (msgs.length) return msgs.join('; ')
+  }
+  if (typeof data?.detail === 'string' && data.detail.trim()) {
+    return data.detail
+  }
+  if (typeof data?.message === 'string' && data.message.trim()) {
+    return data.message
+  }
+  return STATUS_FALLBACK_MESSAGES[status] || `Request failed (${status}).`
 }
 
 function notifyUnauthorizedIfNeeded(status: number, path: string) {
@@ -57,10 +97,28 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json')
   }
 
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-  })
+  const controller = new AbortController()
+  const timeoutId = window.setTimeout(() => controller.abort(), 30000)
+
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers,
+      signal: options.signal ?? controller.signal,
+    })
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new ApiError(408, 'Request timed out. Please check your connection and try again.', 'TIMEOUT')
+    }
+    throw new ApiError(
+      0,
+      'Unable to reach the KrishiAI server. Check your internet connection or server status.',
+      'NETWORK_ERROR',
+    )
+  } finally {
+    window.clearTimeout(timeoutId)
+  }
 
   if (res.status === 204) {
     return undefined as T
@@ -77,11 +135,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
 
   if (!res.ok) {
-    const detail = Array.isArray(data?.detail)
-      ? data.detail.map((e: any) => e.msg || String(e)).join(', ')
-      : data?.detail || `Request failed (${res.status})`
+    const detail = formatApiError(res.status, data)
     notifyUnauthorizedIfNeeded(res.status, path)
-    throw new ApiError(res.status, detail)
+    throw new ApiError(res.status, detail, data?.error_code, data?.request_id)
   }
 
   return data as T
@@ -117,11 +173,9 @@ function uploadWithProgress<T>(
         onProgress?.(100)
         resolve(data as T)
       } else {
-        const detail = Array.isArray(data?.detail)
-          ? data.detail.map((e: any) => e.msg || String(e)).join(', ')
-          : data?.detail || `Upload failed (${xhr.status})`
+        const detail = formatApiError(xhr.status, data)
         notifyUnauthorizedIfNeeded(xhr.status, path)
-        reject(new ApiError(xhr.status, detail))
+        reject(new ApiError(xhr.status, detail, data?.error_code, data?.request_id))
       }
     }
 

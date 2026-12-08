@@ -29,12 +29,12 @@ export function CardDescription({ className, ...props }: React.HTMLAttributes<HT
 }
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
-  ({ className, placeholder = 'Type here!', ...props }, ref) => (
+  ({ className, placeholder = 'Enter value...', ...props }, ref) => (
     <input
       ref={ref}
       placeholder={placeholder}
       className={cn(
-        'uiverse-neumorphic-input flex h-11 w-full placeholder:text-slate-500 disabled:cursor-not-allowed disabled:opacity-50 dark:placeholder:text-slate-400',
+        'uiverse-neumorphic-input block min-h-[2.75rem] h-auto w-full min-w-0 text-ellipsis placeholder:text-slate-500 disabled:cursor-not-allowed disabled:opacity-50 dark:placeholder:text-slate-400',
         className,
       )}
       {...props}
@@ -46,12 +46,12 @@ Input.displayName = 'Input'
 export const Textarea = React.forwardRef<
   HTMLTextAreaElement,
   React.TextareaHTMLAttributes<HTMLTextAreaElement>
->(({ className, placeholder = 'Type here!', ...props }, ref) => (
+>(({ className, placeholder = 'Describe here...', ...props }, ref) => (
   <textarea
     ref={ref}
     placeholder={placeholder}
     className={cn(
-      'uiverse-neumorphic-input flex min-h-[96px] w-full placeholder:text-slate-500 disabled:cursor-not-allowed disabled:opacity-50 dark:placeholder:text-slate-400',
+      'uiverse-neumorphic-input block min-h-[104px] w-full min-w-0 py-2.5 leading-relaxed placeholder:text-slate-500 disabled:cursor-not-allowed disabled:opacity-50 dark:placeholder:text-slate-400',
       className,
     )}
     {...props}
@@ -64,7 +64,7 @@ export const Select = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttrib
     <select
       ref={ref}
       className={cn(
-        'uiverse-neumorphic-input flex h-11 w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
+        'uiverse-neumorphic-input block min-h-[2.75rem] h-auto w-full min-w-0 cursor-pointer pr-9 truncate disabled:cursor-not-allowed disabled:opacity-50',
         className,
       )}
       {...props}
@@ -72,6 +72,50 @@ export const Select = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttrib
   ),
 )
 Select.displayName = 'Select'
+
+export function DistrictSelect({
+  id,
+  state,
+  statesMap,
+  value,
+  onChange,
+  className,
+  required = true,
+  ariaLabel,
+}: {
+  id?: string
+  state: string
+  statesMap: Record<string, string[]>
+  value: string
+  onChange: (value: string) => void
+  className?: string
+  required?: boolean
+  ariaLabel?: string
+}) {
+  const list = statesMap[state] || []
+  const needsFallback = Boolean(value && !list.includes(value))
+  return (
+    <Select
+      id={id}
+      required={required}
+      aria-label={ariaLabel}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={className}
+    >
+      {needsFallback && (
+        <option key={value} value={value}>
+          {value}
+        </option>
+      )}
+      {list.map((district) => (
+        <option key={district} value={district}>
+          {district}
+        </option>
+      ))}
+    </Select>
+  )
+}
 
 export function Badge({
   className,

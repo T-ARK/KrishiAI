@@ -123,6 +123,17 @@ export function MarketPage() {
         <Card>
           <SpeederLoader label={t('common.loading')} />
         </Card>
+      ) : pricesQuery.isError ? (
+        <Card role="alert" className="border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-semibold">
+              {(pricesQuery.error as any)?.message || 'Could not load market prices right now.'}
+            </span>
+            <Button variant="outline" size="sm" onClick={() => pricesQuery.refetch()}>
+              {t('common.retry')}
+            </Button>
+          </div>
+        </Card>
       ) : items.length === 0 ? (
         <Card className="text-center">
           <p className="text-sm text-slate-600 dark:text-slate-300">{t('market.noMatches')}</p>

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertCircle, Sprout } from 'lucide-react'
-import { Button, Card, Input, Select } from '@/components/ui/primitives'
+import { Button, Card, DistrictSelect, Input, Select } from '@/components/ui/primitives'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import {
@@ -165,18 +165,13 @@ export function OnboardingPage() {
             <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
               {t('onboarding.district')}
             </label>
-            <Input
-              list="onboarding-districts"
-              required
+            <DistrictSelect
+              state={stateVal}
+              statesMap={states}
               value={districtVal}
-              onChange={(e) => setDistrictVal(e.target.value)}
-              placeholder={t('onboarding.district')}
+              onChange={setDistrictVal}
+              ariaLabel={t('onboarding.district')}
             />
-            <datalist id="onboarding-districts">
-              {(states[stateVal] || []).map((d) => (
-                <option key={d} value={d} />
-              ))}
-            </datalist>
           </div>
 
           <div>

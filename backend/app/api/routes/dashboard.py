@@ -19,7 +19,7 @@ def current_indian_season(today: date) -> str:
     m = today.month
     if 6 <= m <= 10:
         return "Kharif"
-    if m >= 11 or m <= 2:
+    if m >= 11 or m <= 3:
         return "Rabi"
     return "Zaid"
 

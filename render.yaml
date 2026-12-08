@@ -2,38 +2,37 @@ services:
   - type: web
     name: krishiai
     runtime: docker
-    plan: starter
-    region: singapore
     dockerfilePath: ./Dockerfile
     dockerContext: .
+    plan: free
     healthCheckPath: /health
-    disk:
-      name: krishiai-uploads
-      mountPath: /app/uploads
-      sizeGB: 1
+    autoDeploy: true
     envVars:
       - key: APP_ENV
         value: production
-      - key: DEBUG
-        value: "false"
-      - key: SECRET_KEY
-        generateValue: true
-      - key: DATABASE_URL
-        fromDatabase:
-          name: krishiai-db
-          property: connectionString
-      - key: UPLOAD_DIR
-        value: /app/uploads
       - key: AI_PROVIDER
         value: auto
-      - key: GROQ_API_KEY
-        sync: false
       - key: GROQ_MODEL
         value: openai/gpt-oss-120b
-
-databases:
-  - name: krishiai-db
-    databaseName: krishiai
-    user: krishiai
-    plan: starter
-    region: singapore
+      - key: GROQ_FALLBACK_MODEL
+        value: openai/gpt-oss-20b
+      - key: SUPABASE_STORAGE_BUCKET
+        value: plant-images
+      - key: SECRET_KEY
+        generateValue: true
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DATA_GOV_API_KEY
+        sync: false
+      - key: OPENWEATHER_API_KEY
+        sync: false

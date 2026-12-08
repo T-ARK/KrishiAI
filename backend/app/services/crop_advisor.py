@@ -146,12 +146,14 @@ def recommend_crops(
             soil_score = 0.35
 
         crop_seasons = [s.lower() for s in crop["seasons"]]
-        if season_norm == "all" or season_norm in crop_seasons:
+        if season_norm in ("all", "whole year", "annual", "year-round"):
+            season_score = 1.0 if ("perennial" in crop_seasons or len(crop_seasons) >= 2) else 0.85
+        elif season_norm in crop_seasons or "perennial" in crop_seasons:
             season_score = 1.0
-        elif "perennial" in crop_seasons:
-            season_score = 1.0
+        elif season_norm == "perennial":
+            season_score = 0.65 if len(crop_seasons) >= 3 else 0.15
         else:
-            season_score = 0.20
+            season_score = 0.15
 
         temp_score = _range_fit(temperature_c, crop["temp_min_c"], crop["temp_max_c"], margin=12.0)
 

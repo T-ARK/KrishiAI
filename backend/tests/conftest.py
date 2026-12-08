@@ -42,6 +42,9 @@ def client(db_session, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "APP_ENV", "development")
     monkeypatch.setattr(settings, "SUPABASE_URL", "")
     monkeypatch.setattr(settings, "SUPABASE_PUBLISHABLE_KEY", "")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "")
 
     def override_get_db():
         try:

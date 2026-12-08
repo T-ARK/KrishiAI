@@ -1,12 +1,12 @@
 import React, { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Circle, Pencil, Plus, Sprout, Tractor, Trash2, X } from 'lucide-react'
-import { Badge, Button, Card, CardHeader, CardTitle, Input, Select } from '@/components/ui/primitives'
+import { Badge, Button, Card, CardHeader, CardTitle, DistrictSelect, Input, Select } from '@/components/ui/primitives'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n'
 import { useIndianLocations } from '@/lib/locations'
-import { COMMON_CROPS, IRRIGATION_TYPES, SOIL_TYPES } from '@/lib/utils'
+import { COMMON_CROPS, GROWING_SEASONS, IRRIGATION_TYPES, SOIL_TYPES, getCurrentIndianSeason } from '@/lib/utils'
 
 export function FarmsPage() {
   const { user } = useAuth()
@@ -26,7 +26,7 @@ export function FarmsPage() {
   // Crop creation form
   const [cropFarmId, setCropFarmId] = useState('')
   const [cropName, setCropName] = useState(COMMON_CROPS[0])
-  const [season, setSeason] = useState('Kharif')
+  const [season, setSeason] = useState<string>(getCurrentIndianSeason())
 
   // Activity form
   const [actTitle, setActTitle] = useState('')
@@ -167,6 +167,11 @@ export function FarmsPage() {
             </Button>
           )}
         </CardHeader>
+        {saveFarmMutation.isError && (
+          <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+            {(saveFarmMutation.error as any)?.message || 'Failed to save farm parcel.'}
+          </p>
+        )}
         <form
           onSubmit={(e: React.FormEvent) => {
             e.preventDefault()
@@ -194,18 +199,13 @@ export function FarmsPage() {
               </option>
             ))}
           </Select>
-          <Input
-            list="farms-districts"
-            required
+          <DistrictSelect
+            state={stateVal}
+            statesMap={states}
             value={districtVal}
-            onChange={(e) => setDistrictVal(e.target.value)}
-            placeholder={t('auth.district')}
+            onChange={setDistrictVal}
+            ariaLabel={t('auth.district')}
           />
-          <datalist id="farms-districts">
-            {(states[stateVal] || []).map((d) => (
-              <option key={d} value={d} />
-            ))}
-          </datalist>
           <Input type="number" step="0.1" min="0.1" value={area} onChange={(e) => setArea(e.target.value)} />
           <Select value={soilType} onChange={(e) => setSoilType(e.target.value)}>
             {SOIL_TYPES.map((s) => (
@@ -291,7 +291,7 @@ export function FarmsPage() {
               ))}
             </Select>
             <Select value={season} onChange={(e) => setSeason(e.target.value)}>
-              {['Kharif', 'Rabi', 'Zaid', 'Perennial'].map((s) => (
+              {GROWING_SEASONS.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
@@ -301,6 +301,11 @@ export function FarmsPage() {
               + {t('farms.addCrop')}
             </Button>
           </form>
+          {createCropMutation.isError && (
+            <p role="alert" className="mb-3 text-xs font-medium text-red-600">
+              {(createCropMutation.error as any)?.message || 'Failed to add crop.'}
+            </p>
+          )}
 
           <div className="flex flex-wrap gap-2">
             {(cropsQuery.data || []).map((c) => (

@@ -10,7 +10,7 @@ import {
   YAxis,
 } from 'recharts'
 import { CloudRain, CloudSun, Droplet, Droplets, RefreshCw, Thermometer, Wind } from 'lucide-react'
-import { Badge, Button, Card, CardHeader, CardTitle, Input, Select } from '@/components/ui/primitives'
+import { Badge, Button, Card, CardHeader, CardTitle, DistrictSelect, Select } from '@/components/ui/primitives'
 import { SpeederLoader } from '@/components/ui/SpeederLoader'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
@@ -53,25 +53,21 @@ export function WeatherPage() {
           </div>
 
           <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
-            <Select className="w-full sm:w-44" value={stateVal} onChange={(e) => handleStateChange(e.target.value)}>
+            <Select className="w-full sm:w-52" value={stateVal} onChange={(e) => handleStateChange(e.target.value)}>
               {Object.keys(states).map((st) => (
                 <option key={st} value={st}>
                   {st}
                 </option>
               ))}
             </Select>
-            <div className="w-full sm:w-44">
-              <Input
-                list="district-suggestions"
+            <div className="w-full sm:w-52">
+              <DistrictSelect
+                state={stateVal}
+                statesMap={states}
                 value={districtVal}
-                onChange={(e) => setDistrictVal(e.target.value)}
-                placeholder={t('auth.district')}
+                onChange={setDistrictVal}
+                ariaLabel={t('auth.district')}
               />
-              <datalist id="district-suggestions">
-                {(states[stateVal] || []).map((d) => (
-                  <option key={d} value={d} />
-                ))}
-              </datalist>
             </div>
             <Button variant="outline" onClick={() => weatherQuery.refetch()} className="w-full gap-1.5 sm:w-auto">
               <RefreshCw className="h-4 w-4" /> {t('common.retry')}
@@ -83,6 +79,17 @@ export function WeatherPage() {
       {weatherQuery.isLoading ? (
         <Card>
           <SpeederLoader label={t('common.loading')} />
+        </Card>
+      ) : weatherQuery.isError ? (
+        <Card role="alert" className="border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-semibold">
+              {(weatherQuery.error as any)?.message || t('dashboard.weatherUnavailable')}
+            </p>
+            <Button variant="outline" size="sm" onClick={() => weatherQuery.refetch()}>
+              {t('common.retry')}
+            </Button>
+          </div>
         </Card>
       ) : !wx?.available ? (
         <Card className="border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">

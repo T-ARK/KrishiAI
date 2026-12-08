@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AppShell } from '@/components/layout/AppShell'
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
+import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { AuthProvider } from '@/lib/auth'
 import { I18nProvider } from '@/lib/i18n'
 import { ThemeProvider } from '@/lib/theme'
@@ -36,7 +37,8 @@ function ProtectedShellPage({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <I18nProvider>
           <AuthProvider>
@@ -123,5 +125,6 @@ export default function App() {
         </I18nProvider>
       </ThemeProvider>
     </QueryClientProvider>
+    </ErrorBoundary>
   )
 }

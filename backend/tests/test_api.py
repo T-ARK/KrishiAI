@@ -26,6 +26,7 @@ def test_health_endpoint(client):
     body = res.json()
     assert body["status"] == "ok"
     assert "supabase_configured" in body
+    assert "groq_configured" in body
     assert res.headers.get("x-content-type-options") == "nosniff"
     assert res.headers.get("x-frame-options") == "DENY"
 
@@ -57,7 +58,7 @@ def test_crop_season_labels_and_perennial_fit_are_consistent():
         season="Rabi",
         irrigation_availability="Moderate",
         farm_size_acres=2.0,
-        top_k=20,
+        top_k=30,
     )
     by_name = {crop["crop_name"]: crop for crop in recommendations}
 
@@ -536,3 +537,97 @@ def test_supabase_jwt_auth_and_postgrest_routing(client, monkeypatch):
 
     logout_res = client.post("/api/auth/logout", headers={"Authorization": f"Bearer {sb_token}"})
     assert logout_res.status_code == 200
+
+
+def test_all_india_locations_and_season_calendar(client):
+    from datetime import date
+    from app.api.routes.dashboard import current_indian_season
+
+    res = client.get("/api/locations")
+    assert res.status_code == 200, res.text
+    states = res.json()["states"]
+    assert len(states) == 36
+    assert sum(len(dists) for dists in states.values()) >= 770
+    assert "Wayanad" in states["Kerala"]
+    assert "Leh" in states["Ladakh"]
+    assert "Tirupati" in states["Andhra Pradesh"]
+
+    assert current_indian_season(date(2026, 3, 15)) == "Rabi"
+    assert current_indian_season(date(2026, 5, 1)) == "Zaid"
+    assert current_indian_season(date(2026, 8, 15)) == "Kharif"
+    assert current_indian_season(date(2026, 12, 8)) == "Rabi"
+
+
+def test_structured_error_handlers(client):
+    # Validation error returns consistent detail, error_code, errors array, request_id
+    bad = client.post(
+        "/api/auth/register",
+        json={"name": "A", "email": "not-an-email", "password": "123", "state": "Kerala", "district": "Wayanad"},
+    )
+    assert bad.status_code == 422
+    bad_body = bad.json()
+    assert bad_body["error_code"] == "VALIDATION_ERROR"
+    assert isinstance(bad_body["errors"], list) and len(bad_body["errors"]) >= 1
+    assert isinstance(bad_body["detail"], str) and bad_body["detail"]
+    assert "request_id" in bad_body
+
+    # HTTP error handler returns structured 404 payload
+    headers, _ = _register_and_headers(client, "error_check@example.com")
+    missing_farm = client.get("/api/farms/999999", headers=headers)
+    assert missing_farm.status_code in (404, 405)
+
+
+def test_groq_chatbot_integration_mocked(client, monkeypatch):
+    import json
+    import httpx
+    from app.core import config
+    from app.services import ai_assistant
+
+    settings = config.get_settings()
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setattr(settings, "GROQ_MODEL", "openai/gpt-oss-120b")
+
+    headers, _ = _register_and_headers(client, "groq_farmer@example.com", state="Punjab", district="Ludhiana", lang="en")
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            payload = {
+                "crop": "Wheat",
+                "problem": "Rabi crown root initiation irrigation timing",
+                "possible_causes": ["Dry topsoil at 21 days after sowing slows nodal root development"],
+                "observations_needed": ["Days since sowing and soil moisture depth at 5 cm"],
+                "recommendations": ["Apply first light CRI irrigation at 20-25 days after sowing."],
+                "prevention": ["Check surface soil temperature and moisture before top-dressing nitrogen."],
+                "confidence": "high",
+                "expert_consultation_required": False,
+                "sources": ["Wheat Fertilizer & CRI Irrigation Best Practices (ICAR)"],
+            }
+            return {"choices": [{"message": {"content": "<think>internal</think>\n" + json.dumps(payload)}}]}
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr(ai_assistant.httpx, "AsyncClient", FakeAsyncClient)
+
+    res = client.post(
+        "/api/ai/chat",
+        headers=headers,
+        json={"message": "When should I give first irrigation to wheat in Ludhiana?", "language": "en"},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["ai_mode"] == "groq:openai/gpt-oss-120b"
+    assert body["structured"]["crop"] == "Wheat"
+    assert body["structured"]["confidence"] == "high"

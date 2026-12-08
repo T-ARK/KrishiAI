@@ -23,7 +23,7 @@ import {
 import { Badge, Button, Card, CardHeader, CardTitle, Input, Select, Skeleton } from '@/components/ui/primitives'
 import { api, resolveAssetUrl } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
-import { COMMON_CROPS, getGreetingKey } from '@/lib/utils'
+import { COMMON_CROPS, getCurrentIndianSeason, getGreetingKey } from '@/lib/utils'
 
 export function DashboardPage() {
   const { t, tArray, language } = useI18n()
@@ -74,7 +74,7 @@ export function DashboardPage() {
         state: overview.state,
         district: overview.district,
         soil_type: overview.soil_type || 'Loamy',
-        season: overview.current_season || 'Kharif',
+        season: overview.current_season || getCurrentIndianSeason(),
         irrigation_availability: overview.irrigation_type || 'Moderate',
         farm_size_acres: overview.total_farm_area_acres || 2,
         temperature_c: weatherQuery.data?.temperature_c ?? undefined,
@@ -128,7 +128,7 @@ export function DashboardPage() {
               </span>
               <span className="inline-flex items-center gap-1 rounded-full bg-[#FACC15] px-2.5 py-1 font-semibold text-slate-950">
                 <Sprout className="h-3.5 w-3.5" />
-                {t('dashboard.season')}: {overview?.current_season || 'Kharif'}
+                {t('dashboard.season')}: {overview?.current_season || getCurrentIndianSeason()}
               </span>
             </div>
             <h1 className="font-display text-2xl font-extrabold tracking-tight sm:text-3xl">

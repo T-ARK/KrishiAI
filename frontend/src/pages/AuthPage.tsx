@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { AlertCircle, CheckCircle2, Sprout } from 'lucide-react'
-import { Button, Card, Input, Select } from '@/components/ui/primitives'
+import { Button, Card, DistrictSelect, Input, Select } from '@/components/ui/primitives'
 import { AnimatedGridPattern } from '@/components/ui/animated-grid-pattern'
 import { GitHubStarButton } from '@/components/ui/GitHubStarButton'
 import { ThemeToggleSwitch } from '@/components/ui/ThemeToggleSwitch'
@@ -276,19 +276,14 @@ export function AuthPage() {
                     >
                       {t('auth.district')}
                     </label>
-                    <Input
+                    <DistrictSelect
                       id="auth-district"
-                      list="auth-districts"
-                      required
+                      state={stateVal}
+                      statesMap={states}
                       value={districtVal}
-                      onChange={(e) => setDistrictVal(e.target.value)}
-                      placeholder={t('auth.district')}
+                      onChange={setDistrictVal}
+                      ariaLabel={t('auth.district')}
                     />
-                    <datalist id="auth-districts">
-                      {(states[stateVal] || []).map((d) => (
-                        <option key={d} value={d} />
-                      ))}
-                    </datalist>
                   </div>
                 </div>
 
