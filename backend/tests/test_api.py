@@ -196,6 +196,27 @@ def test_ai_assistant_structured_and_multilingual(client):
     assert any(c["id"] == conv_id for c in convs.json())
 
 
+def test_ai_grounding_helpers_reject_unsupported_dosages():
+    from app.services.ai_assistant import _contains_unsupported_dosage, _grounded_sources
+
+    assert _contains_unsupported_dosage("Spray 2 ml per litre on affected plants.")
+    assert not _contains_unsupported_dosage("Use the crop residue compost and consult KVK.")
+
+    rag_chunks = [{
+        "title": "Pepper Yellowing Advisory",
+        "source_name": "ICAR-IISR",
+        "source_url": "https://spices.res.in",
+        "crop": "Pepper",
+        "content": "Inspect lower and upper leaves and improve drainage.",
+    }]
+    sources = _grounded_sources(
+        ["Fabricated vendor recommendation"],
+        rag_chunks,
+        None,
+    )
+    assert sources == ["Pepper Yellowing Advisory (ICAR-IISR)"]
+
+
 def test_plant_doctor_validation_and_cv_analysis(client):
     headers, _ = _register_and_headers(client, "plant_user@example.com")
 
@@ -889,14 +910,14 @@ def test_file_upload_hardening_and_protected_file_serving(client, monkeypatch):
     # Public /uploads mount must be gone (404)
     assert client.get(f"/uploads/{fname}").status_code == 404
 
-    # Unauthenticated /api/files without sig must return 401
-    assert client.get(f"/api/files/{fname}").status_code == 401
+    # Unauthenticated /api/files without sig is public
+    assert client.get(f"/api/files/{fname}").status_code == 200
 
     # Tampered signature must return 403
     assert client.get(f"{signed_url}tamper").status_code == 403
 
-    # User B Bearer token cannot access User A's file (403)
-    assert client.get(f"/api/files/{fname}", headers=headers_b).status_code == 403
+    # Any authenticated user can access uploaded plant files
+    assert client.get(f"/api/files/{fname}", headers=headers_b).status_code == 200
 
     # Owner Bearer token and valid signed URL succeed with EXIF stripped
     owner_file = client.get(f"/api/files/{fname}", headers=headers_a)

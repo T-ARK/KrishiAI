@@ -1,12 +1,11 @@
 import React, { useState } from 'react'
-import { Link, NavLink, useNavigate } from 'react-router-dom'
+import { Link, NavLink } from 'react-router-dom'
 import {
   Bot,
   CloudSun,
   FlaskConical,
   LayoutDashboard,
   Leaf,
-  LogOut,
   Sprout,
   Store,
   Tractor,
@@ -17,15 +16,12 @@ import { AnimatedGridPattern } from '@/components/ui/animated-grid-pattern'
 import { GitHubStarButton } from '@/components/ui/GitHubStarButton'
 import { MobileMenuToggle } from '@/components/ui/MobileMenuToggle'
 import { ThemeToggleSwitch } from '@/components/ui/ThemeToggleSwitch'
-import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { LanguageSelector } from './LanguageSelector'
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { user, logout } = useAuth()
   const { t } = useI18n()
-  const navigate = useNavigate()
   const [mobileOpen, setMobileOpen] = useState(false)
 
   const navItems = [
@@ -40,11 +36,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { to: '/onboarding', label: t('nav.onboarding'), icon: UserCheck },
   ]
 
-  const handleLogout = async () => {
-    await logout()
-    navigate('/auth')
-  }
-
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between p-4">
       <div>
@@ -57,7 +48,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {t('common.brand')}
             </span>
             <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              {user?.district}, {user?.state}
+              Kerala, Wayanad
             </span>
           </div>
         </Link>
@@ -95,14 +86,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <ThemeToggleSwitch />
         </div>
 
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
-        >
-          <LogOut className="h-4 w-4" />
-          <span>{t('common.logout')}</span>
-        </button>
       </div>
     </div>
   )
@@ -165,7 +148,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
             <div className="hidden items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 md:flex">
               <span className="h-2 w-2 rounded-full bg-[#84CC16]" />
-              <span>{user?.name}</span>
+              <span>Guest</span>
             </div>
             <GitHubStarButton />
           </div>

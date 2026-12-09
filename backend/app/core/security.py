@@ -214,11 +214,27 @@ def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ):
-    """FastAPI dependency returning the authenticated User (local JWT or Supabase Auth JWT)."""
+    """Return the authenticated user, or the shared local guest user for public access."""
     from app.models.models import RevokedToken, User
 
     if not credentials or credentials.scheme.lower() != "bearer":
-        raise _deny_auth(request, "Authentication required.", "missing_bearer")
+        guest = db.query(User).filter(User.email == "guest@krishiai.local").first()
+        if guest is not None:
+            return guest
+        guest = User(
+            name="Guest Farmer",
+            email="guest@krishiai.local",
+            password_hash="!disabled-no-password!",
+            state="Kerala",
+            district="Wayanad",
+            preferred_language="en",
+            is_onboarded=False,
+        )
+        db.add(guest)
+        db.commit()
+        db.refresh(guest)
+        return guest
+
 
     token = credentials.credentials
     active_settings = get_settings()

@@ -204,6 +204,40 @@ def _parse_json_response(raw_text: str) -> Optional[dict]:
         return None
 
 
+DOSAGE_RECOMMENDATION_RE = re.compile(
+    r"(?:apply|spray|use|dose|mix)\s+(?:about\s+)?\d+(?:\.\d+)?"
+    r"\s*(?:ml|l|litre|litres|liter|liters|g|gram|grams|kg|ppm)"
+    r"(?:\s*(?:per|/)\s*(?:lit(?:re|er)|acre|hectare|plant|bigha|ha))?",
+    flags=re.IGNORECASE,
+)
+
+
+def _contains_unsupported_dosage(text: str) -> bool:
+    return bool(DOSAGE_RECOMMENDATION_RE.search(text))
+
+
+def _grounded_sources(
+    parsed_sources: list[str],
+    rag_chunks: list[dict],
+    crop_profile: Optional[dict[str, Any]],
+) -> list[str]:
+    allowed = [f"{c['title']} ({c['source_name']})" for c in rag_chunks]
+    if crop_profile:
+        allowed.append(f"KrishiAI ICAR Crop Agronomy Reference ({crop_profile['crop_name']})")
+
+    selected: list[str] = []
+    for source in parsed_sources:
+        clean = strip_unsafe_markup(source)
+        if not clean:
+            continue
+        if any(
+            clean.lower() in allowed_source.lower() or allowed_source.lower() in clean.lower()
+            for allowed_source in allowed
+        ):
+            selected.append(clean)
+    return selected[:5] or allowed[:5]
+
+
 async def _call_groq_structured(
     system_prompt: str,
     user_prompt: str,
@@ -560,6 +594,13 @@ FARMER QUESTION (Respond in {get_language_display_name(req_lang)}):
     if parsed:
         try:
             structured = StructuredAIResponse.model_validate(parsed)
+            if detected_crop != "General / Multiple Crops":
+                structured = StructuredAIResponse(
+                    **structured.model_dump(
+                        exclude={"crop"},
+                    ),
+                    crop=detected_crop,
+                )
             structured = StructuredAIResponse(
                 crop=strip_unsafe_markup(structured.crop),
                 problem=strip_unsafe_markup(structured.problem),
@@ -571,12 +612,26 @@ FARMER QUESTION (Respond in {get_language_display_name(req_lang)}):
                 expert_consultation_required=structured.expert_consultation_required,
                 sources=[strip_unsafe_markup(x) for x in structured.sources if strip_unsafe_markup(x)],
             )
-            if not structured.sources:
-                structured.sources = [f"{c['title']} ({c['source_name']})" for c in rag_chunks]
-            summary = f"{structured.problem}. " + (
-                structured.recommendations[0] if structured.recommendations else ""
-            )
-            return structured, strip_unsafe_markup(summary), provider_used
+            dosage_text = " ".join([
+                *structured.possible_causes,
+                *structured.recommendations,
+                *structured.prevention,
+            ])
+            if _contains_unsupported_dosage(dosage_text):
+                logger.warning("Discarded provider response containing unsupported chemical dosage.")
+                parsed = None
+            else:
+                structured.sources = _grounded_sources(structured.sources, rag_chunks, crop_profile)
+                if cv_diagnosis and cv_diagnosis.get("confidence_level") == "low":
+                    structured.confidence = "low"
+                elif not rag_chunks:
+                    structured.confidence = "low"
+                elif cv_diagnosis:
+                    structured.confidence = "medium"
+                summary = f"{structured.problem}. " + (
+                    structured.recommendations[0] if structured.recommendations else ""
+                )
+                return structured, strip_unsafe_markup(summary), provider_used
         except Exception:
             logger.exception("AI provider returned a response that failed schema validation.")
 

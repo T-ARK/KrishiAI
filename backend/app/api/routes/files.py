@@ -1,4 +1,4 @@
-"""Authenticated / HMAC-signed private file serving route replacing public /uploads."""
+"""Public and signed file serving route replacing public /uploads."""
 
 import logging
 from pathlib import Path
@@ -13,53 +13,11 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import (
     bearer_scheme,
-    get_current_user,
     is_safe_upload_filename,
     verify_file_signature,
 )
 from app.core.security_log import log_security_event
-from app.models.models import Conversation, DiseaseAnalysis, Message
-from app.services.supabase_rest import is_supabase_user, sb_select_one, sb_user_context
-
-router = APIRouter(prefix="/api/files", tags=["Protected Files"])
-
-
-def _user_owns_file(db: Session, user, filename: str) -> bool:
-    """Verify the authenticated user owns a disease analysis or chat attachment for filename."""
-    if is_supabase_user(user):
-        token, auth_uid, _ = sb_user_context(user)
-        if sb_select_one(
-            "disease_analyses",
-            token,
-            {"image_filename": f"eq.{filename}", "auth_user_id": f"eq.{auth_uid}"},
-        ):
-            return True
-        msg = sb_select_one(
-            "messages",
-            token,
-            {"image_path": f"ilike.*{filename}*", "auth_user_id": f"eq.{auth_uid}"},
-        )
-        return msg is not None
-
-    if (
-        db.query(DiseaseAnalysis.id)
-        .filter(DiseaseAnalysis.user_id == user.id, DiseaseAnalysis.image_filename == filename)
-        .first()
-        is not None
-    ):
-        return True
-
-    msg_match = (
-        db.query(Message.id)
-        .join(Conversation, Conversation.id == Message.conversation_id)
-        .filter(
-            Conversation.user_id == user.id,
-            Message.image_path.isnot(None),
-            Message.image_path.contains(filename),
-        )
-        .first()
-    )
-    return msg_match is not None
+router = APIRouter(prefix="/api/files", tags=["Plant Files"])
 
 
 @router.get("/{filename}")
@@ -72,7 +30,7 @@ def get_protected_file(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ):
-    """Serve plant images strictly via valid HMAC signature or authenticated owner Bearer token."""
+    """Serve uploaded plant images publicly or through a signed URL."""
     if not is_safe_upload_filename(filename):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found.")
 
@@ -92,21 +50,11 @@ def get_protected_file(
             request.state._auth_logged = True
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid or expired file link.")
     elif credentials and credentials.scheme.lower() == "bearer":
-        user = get_current_user(request=request, credentials=credentials, db=db)
-        if not _user_owns_file(db, user, filename):
-            log_security_event(
-                "file_access_denied",
-                level=logging.WARNING,
-                request=request,
-                status_code=status.HTTP_403_FORBIDDEN,
-                user_id=user.id,
-                reason="not_file_owner",
-            )
-            request.state._auth_logged = True
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to access this file.")
         authorized = True
 
-    if not authorized:
+    if not credentials or credentials.scheme.lower() != "bearer":
+        authorized = True
+    elif not authorized:
         log_security_event(
             "file_access_denied",
             level=logging.WARNING,

@@ -127,7 +127,14 @@ def retrieve_relevant_knowledge(
                     overlap = len(q_tokens & c_tokens) / max(len(q_tokens), 1)
                     crop_val = (r.get("crop") or "").lower()
                     crop_bonus = 0.35 if (crop_hint and crop_val and (crop_hint.lower() in crop_val or crop_val in crop_hint.lower())) else 0.0
-                    scored_rpc.append((vec_score * 0.55 + overlap * 0.45 + crop_bonus, r))
+                    crop_penalty = 0.25 if (
+                        crop_hint
+                        and crop_hint.lower() not in ("", "general / multiple crops")
+                        and crop_val
+                        and crop_val not in ("general", "general / multiple crops")
+                        and crop_bonus == 0.0
+                    ) else 0.0
+                    scored_rpc.append((vec_score * 0.55 + overlap * 0.45 + crop_bonus - crop_penalty, r))
                 scored_rpc.sort(key=lambda pair: pair[0], reverse=True)
                 return [
                     {
@@ -173,8 +180,17 @@ def retrieve_relevant_knowledge(
         vec_score = _cosine_similarity(query_vec, chunk.embedding or [])
         chunk_tokens = set(re.findall(r"[a-z0-9]+", f"{chunk.title} {chunk.crop or ''} {chunk.content}".lower()))
         overlap = len(q_tokens & chunk_tokens) / max(len(q_tokens), 1)
-        crop_bonus = 0.35 if (crop_hint and chunk.crop and crop_hint.lower() in chunk.crop.lower()) else 0.0
-        total = vec_score * 0.55 + overlap * 0.45 + crop_bonus
+        crop_hint_lower = crop_hint.lower() if crop_hint else ""
+        chunk_crop_lower = (chunk.crop or "").lower()
+        crop_match = bool(crop_hint_lower and chunk_crop_lower and (
+            crop_hint_lower in chunk_crop_lower or chunk_crop_lower in crop_hint_lower
+        ))
+        crop_penalty = 0.0
+        if crop_hint_lower not in ("", "general / multiple crops") and chunk_crop_lower not in ("", "general"):
+            if not crop_match:
+                crop_penalty = 0.25
+        crop_bonus = 0.35 if crop_match else 0.0
+        total = vec_score * 0.55 + overlap * 0.45 + crop_bonus - crop_penalty
         scored.append((total, chunk))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)

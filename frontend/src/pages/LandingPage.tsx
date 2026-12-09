@@ -20,7 +20,6 @@ import { GitHubStarButton } from '@/components/ui/GitHubStarButton'
 import { MobileMenuToggle } from '@/components/ui/MobileMenuToggle'
 import { ThemeToggleSwitch } from '@/components/ui/ThemeToggleSwitch'
 import { ScrollVelocityContainer, ScrollVelocityRow } from '@/components/ui/scroll-based-velocity'
-import { useAuth } from '@/lib/auth'
 import { SUPPORTED_LANGUAGE_OPTIONS, useI18n } from '@/lib/i18n'
 
 const STOCK_GALLERY = [
@@ -33,7 +32,6 @@ const STOCK_GALLERY = [
 
 export function LandingPage() {
   const { t, tArray, language, setLanguage } = useI18n()
-  const { isAuthenticated } = useAuth()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   const features = [
@@ -117,8 +115,8 @@ export function LandingPage() {
             <div className="hidden sm:inline-flex">
               <ThemeToggleSwitch />
             </div>
-            <Link to={isAuthenticated ? '/dashboard' : '/auth'}>
-              <Button size="sm">{isAuthenticated ? t('nav.dashboard') : t('nav.signIn')}</Button>
+            <Link to="/dashboard">
+              <Button size="sm">{t('nav.dashboard')}</Button>
             </Link>
             {/* GitHub Star button positioned at rightmost side of header */}
             <GitHubStarButton />
@@ -172,7 +170,7 @@ export function LandingPage() {
             </p>
 
             <div className="flex flex-wrap items-center gap-3.5 pt-2">
-              <Link to={isAuthenticated ? '/dashboard' : '/auth?mode=register'}>
+              <Link to="/dashboard">
                 <Button size="lg" className="gap-2">
                   <span>{t('landing.startFarming')}</span>
                   <ArrowRight className="h-4 w-4" />
@@ -404,7 +402,7 @@ export function LandingPage() {
               <h2 className="font-display text-2xl font-bold sm:text-3xl">{t('landing.ctaTitle')}</h2>
               <p className="mt-2 text-sm text-emerald-100 sm:text-base">{t('landing.ctaSubtitle')}</p>
             </div>
-            <Link to={isAuthenticated ? '/dashboard' : '/auth?mode=register'}>
+            <Link to="/dashboard">
               <Button size="lg" className="shrink-0">
                 <span>{t('landing.startFarming')}</span>
                 <ArrowRight className="h-4 w-4" />

@@ -7,7 +7,6 @@ import { AuthProvider } from '@/lib/auth'
 import { I18nProvider } from '@/lib/i18n'
 import { ThemeProvider } from '@/lib/theme'
 import { AssistantPage } from '@/pages/AssistantPage'
-import { AuthPage } from '@/pages/AuthPage'
 import { CropAdvisorPage } from '@/pages/CropAdvisorPage'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { FarmsPage } from '@/pages/FarmsPage'
@@ -45,7 +44,7 @@ export default function App() {
             <BrowserRouter>
               <Routes>
                 <Route path="/" element={<LandingPage />} />
-                <Route path="/auth" element={<AuthPage />} />
+                <Route path="/auth" element={<Navigate to="/dashboard" replace />} />
                 <Route
                   path="/onboarding"
                   element={
