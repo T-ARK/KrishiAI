@@ -70,6 +70,7 @@ interface AuthContextValue {
   setUserLocal: (u: User) => void
   passwordRecovery: boolean
   completeSupabasePasswordReset: (newPassword: string) => Promise<void>
+  verifyRecoveryOtpAndUpdatePassword: (email: string, otpCode: string, newPassword: string) => Promise<void>
   clearPasswordRecovery: () => void
 }
 
@@ -258,20 +259,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       if (error) {
         if (isEmailRateLimitError(error.message)) {
-          const res = await api.post<AuthResponse>('/api/auth/register', {
-            ...payload,
-            email: cleanEmail,
-            preferred_language: chosenLanguage,
-          })
-          setToken(res.access_token)
-          setUser(res.user)
-          setLanguage(chosenLanguage, { explicit: true })
-          return {
-            user: res.user,
-            requiresConfirmation: false,
-            message:
-              'Supabase email rate limit reached; account created securely with KrishiAI direct authentication.',
-          }
+          throw new Error(
+            'Supabase email rate limit reached (2 emails/hour on built-in mail). Please wait a few minutes or configure Custom SMTP in Supabase.',
+          )
         }
         throw new Error(error.message)
       }
@@ -320,7 +310,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       type: 'email',
     })
     if (error || !data.session?.access_token) {
-      throw new Error(error?.message || 'Invalid or expired verification code.')
+      const msg = error?.message || 'Invalid or expired verification code.'
+      if (/expired|invalid/i.test(msg)) {
+        throw new Error(
+          'Verification code is invalid or expired. If you already clicked a verification link in your email, sign in with your password; otherwise click Resend code.',
+        )
+      }
+      throw new Error(msg)
     }
     setToken(data.session.access_token)
     const me = await api.get<User>('/api/auth/me')
@@ -361,12 +357,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!error) {
         return {
           usesSupabaseLink: true,
-          message: 'Supabase password reset link sent. Please check your email inbox.',
+          message:
+            'Password recovery email sent! Click the reset link in your inbox OR enter the 6-digit recovery code below.',
         }
       }
-      if (!isEmailRateLimitError(error.message)) {
-        throw new Error(error.message)
+      if (isEmailRateLimitError(error.message)) {
+        throw new Error(
+          'Supabase email rate limit reached (2 emails/hour on built-in mail). Please wait a few minutes or configure Custom SMTP in Supabase.',
+        )
       }
+      throw new Error(error.message)
     }
 
     const res = await api.post<{ message: string; dev_reset_token?: string }>(
@@ -389,6 +389,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       throw new Error(error.message)
     }
     setPasswordRecovery(false)
+    await supabase.auth.signOut().catch(() => {})
+    setToken(null)
+    setUser(null)
+  }
+
+  const verifyRecoveryOtpAndUpdatePassword = async (
+    email: string,
+    otpCode: string,
+    newPassword: string,
+  ) => {
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Supabase authentication is not configured.')
+    }
+    const cleanEmail = normalizeAuthEmail(email)
+    const cleanOtp = otpCode.replace(/\s+/g, '')
+    const { data, error } = await supabase.auth.verifyOtp({
+      email: cleanEmail,
+      token: cleanOtp,
+      type: 'recovery',
+    })
+    if (error || !data.session?.access_token) {
+      throw new Error(error?.message || 'Invalid or expired recovery code.')
+    }
+    const { error: updateErr } = await supabase.auth.updateUser({ password: newPassword })
+    if (updateErr) {
+      throw new Error(updateErr.message)
+    }
+    setPasswordRecovery(false)
+    await supabase.auth.signOut().catch(() => {})
+    setToken(null)
+    setUser(null)
   }
 
   const clearPasswordRecovery = () => setPasswordRecovery(false)
@@ -423,6 +454,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUserLocal: setUser,
         passwordRecovery,
         completeSupabasePasswordReset,
+        verifyRecoveryOtpAndUpdatePassword,
         clearPasswordRecovery,
       }}
     >

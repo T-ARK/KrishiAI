@@ -187,6 +187,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     return undefined as T
   }
 
+  const contentType = (res.headers.get('content-type') || '').toLowerCase()
   let data: any = null
   const text = await res.text()
   if (text) {
@@ -201,6 +202,14 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const detail = formatApiError(res.status, data)
     notifyUnauthorizedIfNeeded(res.status, path)
     throw new ApiError(res.status, detail, data?.error_code, data?.request_id)
+  }
+
+  if (text && data === null && contentType.includes('text/html')) {
+    throw new ApiError(
+      502,
+      'API returned HTML instead of JSON. Check VITE_API_BASE_URL or backend API routing on your host.',
+      'INVALID_API_RESPONSE',
+    )
   }
 
   return data as T

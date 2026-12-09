@@ -1339,6 +1339,38 @@ def test_senior_supabase_and_database_hardening(client, tmp_path, monkeypatch):
     assert unconf_res.status_code == 403
     assert "not confirmed" in unconf_res.json()["detail"].lower()
 
+    # 3c. Local forgot-password skips issuing reset tokens for Supabase-managed users
+    from app.models.models import PasswordResetToken, User as UserModel
+    from app.core.database import SessionLocal
+
+    monkeypatch.setattr(settings, "DEBUG", True)
+    with client:
+        pass
+    # Insert a Supabase-managed user directly in test DB via conftest's active session override
+    from app.main import app as fastapi_app
+    from app.core.database import get_db as dep_get_db
+
+    db_gen = fastapi_app.dependency_overrides[dep_get_db]()
+    test_db = next(db_gen)
+    sb_managed = UserModel(
+        auth_user_id="22222222-2222-4222-8222-222222222222",
+        name="SB Managed",
+        email="sb_managed_reset@example.com",
+        password_hash=None,
+        state="Kerala",
+        district="Wayanad",
+        preferred_language="en",
+        is_onboarded=False,
+        token_version=1,
+    )
+    test_db.add(sb_managed)
+    test_db.commit()
+    test_db.refresh(sb_managed)
+    forgot_sb = client.post("/api/auth/forgot-password", json={"email": "sb_managed_reset@example.com"})
+    assert forgot_sb.status_code == 200
+    assert "dev_reset_token" not in forgot_sb.json()
+    assert test_db.query(PasswordResetToken).filter(PasswordResetToken.user_id == sb_managed.id).count() == 0
+
     # 4. PostgreSQL / Supavisor URL & prepared statement normalization
     tx_url = "postgres://postgres.proj:secret@aws-0-ap-northeast-2.pooler.supabase.com:6543/postgres?pgbouncer=true"
     norm_tx = normalize_database_url(tx_url)

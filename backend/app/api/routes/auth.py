@@ -241,7 +241,7 @@ def forgot_password(request: Request, payload: ForgotPasswordRequest, db: Sessio
     user = db.query(User).filter(User.email == payload.email).first()
     dev_token = None
     now = datetime.now(timezone.utc)
-    if user:
+    if user and user.auth_user_id is None:
         # Invalidate any prior unused reset tokens for this account before issuing a fresh one
         db.query(PasswordResetToken).filter(
             PasswordResetToken.user_id == user.id,
@@ -334,6 +334,12 @@ def reset_password(request: Request, payload: ResetPasswordRequest, db: Session 
     if not user:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if user.auth_user_id is not None:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This account is managed by Supabase Auth. Reset your password via Supabase email recovery.",
+        )
 
     # Invalidate any remaining unused reset tokens for this user and revoke all active JWTs
     db.query(PasswordResetToken).filter(

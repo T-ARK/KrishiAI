@@ -10,6 +10,7 @@ import { api } from '@/lib/api'
 import { EmailNotConfirmedError, useAuth } from '@/lib/auth'
 import { SUPPORTED_LANGUAGE_OPTIONS, useI18n, type LanguageCode } from '@/lib/i18n'
 import { useIndianLocations } from '@/lib/locations'
+import { isSupabaseConfigured } from '@/lib/supabase'
 
 type AuthMode = 'login' | 'register' | 'verify_otp' | 'forgot'
 
@@ -27,6 +28,7 @@ export function AuthPage() {
     requestPasswordReset,
     passwordRecovery,
     completeSupabasePasswordReset,
+    verifyRecoveryOtpAndUpdatePassword,
     clearPasswordRecovery,
   } = useAuth()
   const { t, language, setLanguage } = useI18n()
@@ -149,12 +151,10 @@ export function AuthPage() {
               ? `${res.message} Development token: ${res.devResetToken}`
               : res.message,
           )
-          if (!res.usesSupabaseLink) {
-            if (import.meta.env.DEV && res.devResetToken) {
-              setResetToken(res.devResetToken)
-            }
-            setResetStage('confirm')
+          if (!res.usesSupabaseLink && import.meta.env.DEV && res.devResetToken) {
+            setResetToken(res.devResetToken)
           }
+          setResetStage('confirm')
         } else {
           const pwdErr = validatePasswordClient(newPassword)
           if (pwdErr) {
@@ -165,6 +165,9 @@ export function AuthPage() {
           if (passwordRecovery) {
             await completeSupabasePasswordReset(newPassword)
             setInfoMsg('Password updated successfully. You can now sign in with your new password.')
+          } else if (isSupabaseConfigured) {
+            await verifyRecoveryOtpAndUpdatePassword(email, resetToken, newPassword)
+            setInfoMsg('Password updated successfully. You can now sign in with your new password.')
           } else {
             const res = await api.post<{ message: string }>('/api/auth/reset-password', {
               token: resetToken,
@@ -172,6 +175,7 @@ export function AuthPage() {
             })
             setInfoMsg(res.message)
           }
+          setResetToken('')
           setNewPassword('')
           setMode('login')
           setResetStage('request')
@@ -408,13 +412,16 @@ export function AuthPage() {
                       htmlFor="auth-reset-token"
                       className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
                     >
-                      {t('auth.resetToken')}
+                      {isSupabaseConfigured ? 'Recovery Code (6-digit OTP from email)' : t('auth.resetToken')}
                     </label>
                     <Input
                       id="auth-reset-token"
                       required
+                      inputMode={isSupabaseConfigured ? 'numeric' : 'text'}
+                      autoComplete="one-time-code"
                       value={resetToken}
                       onChange={(e) => setResetToken(e.target.value)}
+                      placeholder={isSupabaseConfigured ? '123456' : undefined}
                     />
                   </div>
                 )}
