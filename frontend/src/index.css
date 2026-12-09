@@ -476,3 +476,230 @@ MIT License, Copyright (c) xueyuantan (????)
 .dark .uiverse-rotten-pig-btn:hover {
   color: #0f172a;
 }
+
+/*
+From Uiverse.io by JohnnyCSilva - https://uiverse.io/JohnnyCSilva/bad-cheetah-74
+MIT License, Copyright (c) JohnnyCSilva (João Silva)
+*/
+.uiverse-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background-color: #ffffff;
+  padding: 30px;
+  width: 100%;
+  max-width: 450px;
+  border-radius: 20px;
+  border: 1px solid #ecedec;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+}
+
+.dark .uiverse-auth-form {
+  background-color: #111827;
+  border-color: #1f2937;
+  box-shadow: 0 16px 36px rgba(2, 6, 23, 0.45);
+}
+
+.uiverse-auth-form ::placeholder {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+  color: #64748b;
+}
+
+.uiverse-auth-label-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.uiverse-auth-label {
+  color: #151717;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.dark .uiverse-auth-label {
+  color: #e2e8f0;
+}
+
+.uiverse-auth-input-box {
+  border: 1.5px solid #ecedec;
+  border-radius: 10px;
+  height: 50px;
+  display: flex;
+  align-items: center;
+  padding-left: 10px;
+  padding-right: 10px;
+  background-color: #ffffff;
+  color: #151717;
+  transition: 0.2s ease-in-out;
+}
+
+.uiverse-auth-input-box:focus-within {
+  border: 1.5px solid #2d79f3;
+}
+
+.dark .uiverse-auth-input-box {
+  border-color: #334155;
+  background-color: #0f172a;
+  color: #f8fafc;
+}
+
+.dark .uiverse-auth-input-box:focus-within {
+  border: 1.5px solid #2d79f3;
+}
+
+.uiverse-auth-input {
+  margin-left: 10px;
+  border-radius: 10px;
+  border: none;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  color: #151717;
+  font-size: 14px;
+}
+
+.uiverse-auth-input:focus {
+  outline: none;
+}
+
+.dark .uiverse-auth-input {
+  color: #f8fafc;
+}
+
+.uiverse-auth-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.uiverse-auth-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: #000000;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.dark .uiverse-auth-remember {
+  color: #cbd5e1;
+}
+
+.uiverse-auth-span {
+  font-size: 14px;
+  margin-left: 5px;
+  color: #2d79f3;
+  font-weight: 500;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.uiverse-auth-span:hover {
+  text-decoration: underline;
+}
+
+.uiverse-auth-submit {
+  margin: 20px 0 10px 0;
+  background-color: #151717;
+  border: none;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 500;
+  border-radius: 10px;
+  height: 50px;
+  width: 100%;
+  cursor: pointer;
+  transition: 0.2s ease-in-out;
+}
+
+.uiverse-auth-submit:hover:not(:disabled) {
+  background-color: #272b2b;
+}
+
+.uiverse-auth-submit:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dark .uiverse-auth-submit {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+.dark .uiverse-auth-submit:hover:not(:disabled) {
+  background-color: #e2e8f0;
+}
+
+.uiverse-auth-text {
+  text-align: center;
+  color: #000000;
+  font-size: 14px;
+  margin: 5px 0;
+}
+
+.dark .uiverse-auth-text {
+  color: #cbd5e1;
+}
+
+.uiverse-auth-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #64748b;
+}
+
+.uiverse-auth-line::before,
+.uiverse-auth-line::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background-color: #ecedec;
+}
+
+.dark .uiverse-auth-line::before,
+.dark .uiverse-auth-line::after {
+  background-color: #1e293b;
+}
+
+.uiverse-auth-social-btn {
+  margin-top: 10px;
+  width: 100%;
+  height: 50px;
+  border-radius: 10px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-weight: 500;
+  font-size: 14px;
+  gap: 10px;
+  border: 1px solid #ededef;
+  background-color: #ffffff;
+  color: #151717;
+  cursor: pointer;
+  transition: 0.2s ease-in-out;
+}
+
+.uiverse-auth-social-btn:hover:not(:disabled) {
+  border: 1px solid #2d79f3;
+}
+
+.uiverse-auth-social-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dark .uiverse-auth-social-btn {
+  background-color: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+}
+
+.dark .uiverse-auth-social-btn:hover:not(:disabled) {
+  border: 1px solid #2d79f3;
+}

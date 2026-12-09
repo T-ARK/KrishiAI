@@ -54,6 +54,7 @@ interface AuthContextValue {
   isLoading: boolean
   isAuthenticated: boolean
   login: (email: string, password: string) => Promise<User>
+  loginWithGoogle: () => Promise<void>
   register: (payload: {
     name: string
     email: string
@@ -424,6 +425,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const clearPasswordRecovery = () => setPasswordRecovery(false)
 
+  const loginWithGoogle = async () => {
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Google sign-in requires Supabase authentication to be configured.')
+    }
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: `${window.location.origin}/auth`,
+      },
+    })
+    if (error) {
+      throw new Error(error.message)
+    }
+  }
+
   const logout = async () => {
     try {
       await api.post('/api/auth/logout')
@@ -445,6 +461,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         isAuthenticated: Boolean(user),
         login,
+        loginWithGoogle,
         register,
         verifyEmailOtp,
         resendSignupOtp,

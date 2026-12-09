@@ -440,7 +440,14 @@ DECLARE
   v_email text;
 BEGIN
   v_email := COALESCE(NULLIF(lower(btrim(NEW.email)), ''), NEW.id::text || '@auth.invalid');
-  v_name := left(COALESCE(NULLIF(btrim(NEW.raw_user_meta_data ->> 'name'), ''), split_part(v_email, '@', 1)), 120);
+  v_name := left(
+    COALESCE(
+      NULLIF(btrim(NEW.raw_user_meta_data ->> 'name'), ''),
+      NULLIF(btrim(NEW.raw_user_meta_data ->> 'full_name'), ''),
+      split_part(v_email, '@', 1)
+    ),
+    120
+  );
   v_state := left(COALESCE(NULLIF(btrim(NEW.raw_user_meta_data ->> 'state'), ''), 'Kerala'), 100);
   v_district := left(COALESCE(NULLIF(btrim(NEW.raw_user_meta_data ->> 'district'), ''), 'Wayanad'), 100);
   v_lang := lower(btrim(COALESCE(NEW.raw_user_meta_data ->> 'preferred_language', 'en')));

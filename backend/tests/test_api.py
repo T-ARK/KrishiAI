@@ -1121,6 +1121,7 @@ def test_alembic_migrations_and_rls_sql_present(tmp_path, monkeypatch):
     assert "CREATE POLICY knowledge_chunks_public_read" not in rls_sql
     assert "CREATE POLICY plant_images_owner_select" in rls_sql
     assert "private.cleanup_expired_security_artifacts" in rls_sql
+    assert "raw_user_meta_data ->> 'full_name'" in rls_sql
 
     mig_db = tmp_path / "alembic_test.db"
     settings = config.get_settings()
@@ -1154,7 +1155,7 @@ def test_alembic_migrations_and_rls_sql_present(tmp_path, monkeypatch):
 
     with legacy_engine.connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "003_senior_db_hardening"
+            "004_google_oauth_name_sync"
         )
     assert "auth_user_id" in {c["name"] for c in inspect(legacy_engine).get_columns("farms")}
 
@@ -1166,7 +1167,7 @@ def test_alembic_migrations_and_rls_sql_present(tmp_path, monkeypatch):
     command.upgrade(legacy_cfg, "head")
     with legacy_engine.connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "003_senior_db_hardening"
+            "004_google_oauth_name_sync"
         )
 
 
