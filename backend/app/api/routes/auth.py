@@ -94,13 +94,17 @@ def register(request: Request, payload: RegisterRequest, db: Session = Depends(g
 def login(request: Request, payload: LoginRequest, db: Session = Depends(get_db)):
     active_settings = get_settings()
     if active_settings.is_supabase_enabled:
-        from app.services.supabase_rest import sb_select_one, sb_sign_in_password
+        from app.services.supabase_rest import SAFE_USER_SELECT_COLUMNS, sb_select_one, sb_sign_in_password
 
         sb_auth = sb_sign_in_password(payload.email, payload.password)
         if sb_auth and sb_auth.get("access_token") and sb_auth.get("user", {}).get("id"):
             access_token = sb_auth["access_token"]
             auth_uid = str(sb_auth["user"]["id"])
-            row = sb_select_one("users", access_token, {"auth_user_id": f"eq.{auth_uid}"})
+            row = sb_select_one(
+                "users",
+                access_token,
+                {"auth_user_id": f"eq.{auth_uid}", "select": SAFE_USER_SELECT_COLUMNS},
+            )
             if row:
                 expires_at = datetime.now(timezone.utc) + timedelta(
                     seconds=int(sb_auth.get("expires_in", 3600))

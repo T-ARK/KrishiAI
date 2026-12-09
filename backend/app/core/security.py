@@ -36,8 +36,10 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(encoded, salt).decode("utf-8")
 
 
-def verify_password(plain_password: str, password_hash: str) -> bool:
-    """Verify a plaintext password against its stored bcrypt hash without crashing on >72-byte input."""
+def verify_password(plain_password: str, password_hash: Optional[str]) -> bool:
+    """Verify a plaintext password against its stored bcrypt hash without crashing on >72-byte or NULL hash."""
+    if not password_hash:
+        return False
     try:
         encoded = plain_password.encode("utf-8")
         if len(encoded) > MAX_BCRYPT_BYTES:
@@ -143,14 +145,18 @@ def decode_access_token(token: str) -> dict:
 def _load_supabase_user(token: str, request: Optional[Request] = None):
     """Verify a Supabase JWT via /auth/v1/user and hydrate an unmanaged User instance."""
     from app.models.models import User
-    from app.services.supabase_rest import sb_select_one, sb_verify_token
+    from app.services.supabase_rest import SAFE_USER_SELECT_COLUMNS, sb_select_one, sb_verify_token
 
     auth_data = sb_verify_token(token)
     if not auth_data or not auth_data.get("id"):
         return None
 
     auth_uid = str(auth_data["id"])
-    row = sb_select_one("users", token, {"auth_user_id": f"eq.{auth_uid}"})
+    row = sb_select_one(
+        "users",
+        token,
+        {"auth_user_id": f"eq.{auth_uid}", "select": SAFE_USER_SELECT_COLUMNS},
+    )
     if not row:
         log_security_event(
             "auth_denied",

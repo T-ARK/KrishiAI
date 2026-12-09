@@ -23,7 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.routes import ai, alerts, auth, crops, dashboard, farmer, farms, files, market, plant, soil, weather
 from app.core.config import get_settings
-from app.core.database import Base, SessionLocal, engine, ensure_pgvector_extension, ensure_schema_columns
+from app.core.database import Base, SessionLocal, engine, ensure_pgvector_extension, ensure_schema_columns, normalize_database_url
 from app.core.rate_limit import limiter
 from app.core.security_log import log_security_event
 import app.models  # noqa: F401
@@ -81,7 +81,7 @@ def _upgrade_database_schema(cfg, database_engine=engine) -> None:
 
 def _build_csp_header(active_settings) -> str:
     """Build strict Content-Security-Policy header for SPA + FastAPI deployment."""
-    connect_sources = ["'self'", "https://*.supabase.co", "wss://*.supabase.co"]
+    connect_sources = ["'self'", "https://*.supabase.co", "wss://*.supabase.co", "https://api.github.com"]
     img_sources = ["'self'", "blob:", "data:", "https:"]
 
     sb_url = active_settings.SUPABASE_URL.strip()
@@ -139,7 +139,7 @@ async def lifespan(app: FastAPI):
         cfg.set_main_option("script_location", str(backend_dir / "alembic"))
         cfg.set_main_option(
             "sqlalchemy.url",
-            active_settings.DATABASE_URL.replace("%", "%%"),
+            normalize_database_url(active_settings.DATABASE_URL).replace("%", "%%"),
         )
 
         _upgrade_database_schema(cfg)
@@ -208,6 +208,7 @@ def verify_supabase_rls() -> None:
         "market_prices",
         "password_reset_tokens",
         "revoked_tokens",
+        "alembic_version",
     )
 
     with engine.connect() as connection:

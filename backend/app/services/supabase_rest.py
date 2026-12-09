@@ -9,6 +9,7 @@ from datetime import date, datetime
 import hashlib
 import logging
 import re
+import threading
 import time
 from typing import Any, Optional
 
@@ -20,8 +21,15 @@ from app.core.security_log import log_security_event
 
 logger = logging.getLogger(__name__)
 
+SAFE_USER_SELECT_COLUMNS = (
+    "id,auth_user_id,name,email,state,district,"
+    "preferred_language,is_onboarded,token_version,created_at,updated_at"
+)
+
 _TOKEN_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_TOKEN_CACHE_LOCK = threading.Lock()
 _CACHE_TTL_SECONDS = 15.0
+_MAX_TOKEN_CACHE_ENTRIES = 2048
 _CLIENT: Optional[httpx.Client] = None
 
 
@@ -49,11 +57,11 @@ def _headers(
     prefer: Optional[str] = None,
     extra: Optional[dict[str, str]] = None,
 ) -> dict[str, str]:
+    """Build Supabase headers using apikey only for unauthenticated calls and Bearer for user JWTs."""
     key = _pub_key()
-    headers = {
-        "apikey": key,
-        "Authorization": f"Bearer {token or key}",
-    }
+    headers = {"apikey": key}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     if prefer:
         headers["Prefer"] = prefer
     if extra:
@@ -139,10 +147,13 @@ def sb_verify_token(token: str) -> Optional[dict[str, Any]]:
         return None
 
     cache_key = _token_cache_key(token)
-    cached = _TOKEN_CACHE.get(cache_key)
     now = time.monotonic()
-    if cached and cached[0] > now:
-        return cached[1]
+    with _TOKEN_CACHE_LOCK:
+        cached = _TOKEN_CACHE.get(cache_key)
+        if cached and cached[0] > now:
+            return cached[1]
+        if cached:
+            _TOKEN_CACHE.pop(cache_key, None)
 
     try:
         resp = _get_client().get(
@@ -151,9 +162,21 @@ def sb_verify_token(token: str) -> Optional[dict[str, Any]]:
         )
         if resp.status_code == 200:
             data = resp.json()
-            _TOKEN_CACHE[cache_key] = (now + _CACHE_TTL_SECONDS, data)
+            expires_at = time.monotonic() + _CACHE_TTL_SECONDS
+            with _TOKEN_CACHE_LOCK:
+                if len(_TOKEN_CACHE) >= _MAX_TOKEN_CACHE_ENTRIES:
+                    expired_keys = [k for k, (exp, _) in _TOKEN_CACHE.items() if exp <= now]
+                    for k in expired_keys:
+                        _TOKEN_CACHE.pop(k, None)
+                    while len(_TOKEN_CACHE) >= _MAX_TOKEN_CACHE_ENTRIES:
+                        oldest_key = next(iter(_TOKEN_CACHE), None)
+                        if oldest_key is None:
+                            break
+                        _TOKEN_CACHE.pop(oldest_key, None)
+                _TOKEN_CACHE[cache_key] = (expires_at, data)
             return data
-        _TOKEN_CACHE.pop(cache_key, None)
+        with _TOKEN_CACHE_LOCK:
+            _TOKEN_CACHE.pop(cache_key, None)
     except Exception:
         return None
     return None
@@ -161,7 +184,8 @@ def sb_verify_token(token: str) -> Optional[dict[str, Any]]:
 
 def sb_invalidate_token(token: str) -> None:
     """Clear local verification cache and request Supabase Auth session logout."""
-    _TOKEN_CACHE.pop(_token_cache_key(token), None)
+    with _TOKEN_CACHE_LOCK:
+        _TOKEN_CACHE.pop(_token_cache_key(token), None)
     settings = get_settings()
     if not settings.is_supabase_enabled:
         return
@@ -192,7 +216,8 @@ def sb_select(
     token: str,
     params: Optional[dict[str, Any]] = None,
 ) -> list[dict[str, Any]]:
-    query_params = {"select": "*"}
+    default_select = SAFE_USER_SELECT_COLUMNS if table == "users" else "*"
+    query_params = {"select": default_select}
     if params:
         query_params.update({k: str(v) for k, v in params.items() if v is not None})
     resp = _request(

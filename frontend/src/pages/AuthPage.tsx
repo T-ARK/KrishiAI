@@ -18,7 +18,7 @@ export function AuthPage() {
   const initialMode = (searchParams.get('mode') === 'register' ? 'register' : 'login') as AuthMode
   const [mode, setMode] = useState<AuthMode>(initialMode)
 
-  const { login, register, requestPasswordReset } = useAuth()
+  const { login, register, requestPasswordReset, passwordRecovery, completeSupabasePasswordReset, clearPasswordRecovery } = useAuth()
   const { t, language, setLanguage } = useI18n()
   const states = useIndianLocations()
   const navigate = useNavigate()
@@ -42,6 +42,15 @@ export function AuthPage() {
   const [error, setError] = useState<string | null>(null)
   const [infoMsg, setInfoMsg] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    if (passwordRecovery) {
+      setError(null)
+      setMode('forgot')
+      setResetStage('confirm')
+      setInfoMsg('Email recovery link verified. Enter a new password below to update your account.')
+    }
+  }, [passwordRecovery])
 
   const handleStateChange = (newState: string) => {
     setStateVal(newState)
@@ -113,11 +122,17 @@ export function AuthPage() {
             setSubmitting(false)
             return
           }
-          const res = await api.post<{ message: string }>('/api/auth/reset-password', {
-            token: resetToken,
-            new_password: newPassword,
-          })
-          setInfoMsg(res.message)
+          if (passwordRecovery) {
+            await completeSupabasePasswordReset(newPassword)
+            setInfoMsg('Password updated successfully. You can now sign in with your new password.')
+          } else {
+            const res = await api.post<{ message: string }>('/api/auth/reset-password', {
+              token: resetToken,
+              new_password: newPassword,
+            })
+            setInfoMsg(res.message)
+          }
+          setNewPassword('')
           setMode('login')
           setResetStage('request')
         }
@@ -317,20 +332,22 @@ export function AuthPage() {
 
             {mode === 'forgot' && resetStage === 'confirm' && (
               <>
-                <div>
-                  <label
-                    htmlFor="auth-reset-token"
-                    className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                  >
-                    {t('auth.resetToken')}
-                  </label>
-                  <Input
-                    id="auth-reset-token"
-                    required
-                    value={resetToken}
-                    onChange={(e) => setResetToken(e.target.value)}
-                  />
-                </div>
+                {!passwordRecovery && (
+                  <div>
+                    <label
+                      htmlFor="auth-reset-token"
+                      className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      {t('auth.resetToken')}
+                    </label>
+                    <Input
+                      id="auth-reset-token"
+                      required
+                      value={resetToken}
+                      onChange={(e) => setResetToken(e.target.value)}
+                    />
+                  </div>
+                )}
                 <div>
                   <label
                     htmlFor="auth-new-password"
@@ -407,6 +424,7 @@ export function AuthPage() {
                 type="button"
                 onClick={() => {
                   setError(null)
+                  clearPasswordRecovery()
                   setResetStage('request')
                   setMode('login')
                 }}

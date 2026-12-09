@@ -123,6 +123,85 @@ def _filter_records(
     return out
 
 
+def upsert_market_price_records(
+    db: Session,
+    records: list[dict[str, Any]],
+    now: Optional[datetime] = None,
+) -> list[MarketPrice]:
+    """Deduplicate and upsert market price rows against uq_market_prices_entry."""
+    fetched_at = now or datetime.now(timezone.utc)
+    source_label = "AGMARKNET via data.gov.in Official API"
+    parsed_entries: dict[tuple[str, str, str, str, date, str], dict[str, Any]] = {}
+
+    for rec in records:
+        try:
+            p_date_raw = rec.get("arrival_date", "")
+            try:
+                p_date = datetime.strptime(p_date_raw, "%d/%m/%Y").date()
+            except Exception:
+                p_date = date.today()
+            commodity_val = str(rec.get("commodity") or "Unknown").strip()[:120] or "Unknown"
+            market_val = str(rec.get("market") or "Unknown").strip()[:120] or "Unknown"
+            district_val = str(rec.get("district") or "Unknown").strip()[:100] or "Unknown"
+            state_val = str(rec.get("state") or "Unknown").strip()[:100] or "Unknown"
+            min_p = max(0.0, float(rec.get("min_price", 0)))
+            max_p = max(min_p, float(rec.get("max_price", 0)))
+            modal_p = max(0.0, float(rec.get("modal_price", 0)))
+            key = (commodity_val, market_val, district_val, state_val, p_date, source_label)
+            parsed_entries[key] = {
+                "commodity": commodity_val,
+                "variety": rec.get("variety"),
+                "market": market_val,
+                "district": district_val,
+                "state": state_val,
+                "min_price": min_p,
+                "max_price": max_p,
+                "modal_price": modal_p,
+                "unit": "INR/Quintal",
+                "price_date": p_date,
+                "source": source_label,
+                "is_demo_data": False,
+                "fetched_at": fetched_at,
+            }
+        except Exception:
+            continue
+
+    if not parsed_entries:
+        return []
+
+    dates = {k[4] for k in parsed_entries}
+    existing_rows = (
+        db.query(MarketPrice)
+        .filter(MarketPrice.source == source_label, MarketPrice.price_date.in_(dates))
+        .all()
+    )
+    existing_by_key = {
+        (r.commodity, r.market, r.district, r.state, r.price_date, r.source): r
+        for r in existing_rows
+    }
+
+    saved_items: list[MarketPrice] = []
+    for key, entry in parsed_entries.items():
+        row = existing_by_key.get(key)
+        if row is None:
+            row = MarketPrice(**entry)
+            db.add(row)
+        else:
+            row.variety = entry["variety"]
+            row.min_price = entry["min_price"]
+            row.max_price = entry["max_price"]
+            row.modal_price = entry["modal_price"]
+            row.unit = entry["unit"]
+            row.is_demo_data = entry["is_demo_data"]
+            row.fetched_at = entry["fetched_at"]
+        saved_items.append(row)
+
+    db.commit()
+    for item in saved_items:
+        db.refresh(item)
+    return saved_items
+
+
 async def fetch_market_prices(
     db: Session,
     state: Optional[str] = None,
@@ -155,37 +234,8 @@ async def fetch_market_prices(
                 resp = await client.get(url, params=params)
                 if resp.status_code == 200:
                     records = resp.json().get("records") or []
-                    now = datetime.now(timezone.utc)
-                    for rec in records:
-                        try:
-                            p_date_raw = rec.get("arrival_date", "")
-                            try:
-                                p_date = datetime.strptime(p_date_raw, "%d/%m/%Y").date()
-                            except Exception:
-                                p_date = date.today()
-                            mp = MarketPrice(
-                                commodity=rec.get("commodity", "Unknown"),
-                                variety=rec.get("variety"),
-                                market=rec.get("market", "Unknown"),
-                                district=rec.get("district", "Unknown"),
-                                state=rec.get("state", "Unknown"),
-                                min_price=float(rec.get("min_price", 0)),
-                                max_price=float(rec.get("max_price", 0)),
-                                modal_price=float(rec.get("modal_price", 0)),
-                                unit="INR/Quintal",
-                                price_date=p_date,
-                                source="AGMARKNET via data.gov.in Official API",
-                                is_demo_data=False,
-                                fetched_at=now,
-                            )
-                            db.add(mp)
-                            live_items.append(mp)
-                        except Exception:
-                            continue
+                    live_items = upsert_market_price_records(db, records)
                     if live_items:
-                        db.commit()
-                        for item in live_items:
-                            db.refresh(item)
                         return {
                             "items": live_items,
                             "total": len(live_items),

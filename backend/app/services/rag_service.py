@@ -3,7 +3,9 @@
 import hashlib
 import math
 import re
+import threading
 from typing import List, Optional
+import weakref
 
 import numpy as np
 from sqlalchemy.orm import Session
@@ -13,6 +15,8 @@ from app.data.knowledge_base import AGRICULTURAL_KNOWLEDGE_CHUNKS
 from app.models.models import KnowledgeChunk
 
 EMBEDDING_DIM = 384
+_SEEDED_ENGINES: weakref.WeakSet = weakref.WeakSet()
+_SEED_LOCK = threading.Lock()
 
 
 def compute_local_embedding(text: str, dim: int = EMBEDDING_DIM) -> List[float]:
@@ -43,6 +47,12 @@ def compute_local_embedding(text: str, dim: int = EMBEDDING_DIM) -> List[float]:
 
 def seed_knowledge_base(db: Session) -> int:
     """Ensure curated grounded agricultural knowledge chunks exist in the database."""
+    bind = db.get_bind()
+    if bind is not None:
+        with _SEED_LOCK:
+            if bind in _SEEDED_ENGINES:
+                return 0
+
     existing_slugs = {row[0] for row in db.query(KnowledgeChunk.slug).all()}
     inserted = 0
     for item in AGRICULTURAL_KNOWLEDGE_CHUNKS:
@@ -64,6 +74,9 @@ def seed_knowledge_base(db: Session) -> int:
         inserted += 1
     if inserted:
         db.commit()
+    if bind is not None and (len(existing_slugs) + inserted) >= len(AGRICULTURAL_KNOWLEDGE_CHUNKS):
+        with _SEED_LOCK:
+            _SEEDED_ENGINES.add(bind)
     return inserted
 
 
@@ -135,6 +148,7 @@ def retrieve_relevant_knowledge(
         try:
             chunks = (
                 db.query(KnowledgeChunk)
+                .filter(KnowledgeChunk.embedding.isnot(None))
                 .order_by(KnowledgeChunk.embedding.cosine_distance(query_vec))
                 .limit(limit)
                 .all()

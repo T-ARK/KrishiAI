@@ -56,6 +56,9 @@ interface AuthContextValue {
   logout: () => Promise<void>
   refreshUser: () => Promise<User | null>
   setUserLocal: (u: User) => void
+  passwordRecovery: boolean
+  completeSupabasePasswordReset: (newPassword: string) => Promise<void>
+  clearPasswordRecovery: () => void
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -69,6 +72,7 @@ function isEmailRateLimitError(message: string): boolean {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(true)
+  const [passwordRecovery, setPasswordRecovery] = useState<boolean>(false)
   const { setLanguage } = useI18n()
 
   const syncStickyLanguage = useCallback(
@@ -142,7 +146,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const subscription =
       isSupabaseConfigured && supabase
         ? supabase.auth.onAuthStateChange((event, session) => {
-            if (event === 'SIGNED_OUT') {
+            if (event === 'PASSWORD_RECOVERY') {
+              setPasswordRecovery(true)
+            } else if (event === 'SIGNED_OUT') {
+              setPasswordRecovery(false)
               setToken(null)
               setUser(null)
             } else if (session?.access_token) {
@@ -173,6 +180,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(synced)
         return synced
       }
+      if (error && /email not confirmed/i.test(error.message)) {
+        throw new Error(error.message)
+      }
 
       // Fall back to direct backend authentication for accounts created during email rate limits
       // or when Supabase Auth endpoints are rate-limited.
@@ -186,9 +196,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(synced)
         return synced
       } catch (backendErr) {
-        if (error && /email not confirmed/i.test(error.message)) {
-          throw new Error(error.message)
-        }
         throw backendErr instanceof Error ? backendErr : new Error(error?.message || 'Sign in failed.')
       }
     }
@@ -299,6 +306,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  const completeSupabasePasswordReset = async (newPassword: string) => {
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Supabase authentication is not configured.')
+    }
+    const { error } = await supabase.auth.updateUser({ password: newPassword })
+    if (error) {
+      throw new Error(error.message)
+    }
+    setPasswordRecovery(false)
+  }
+
+  const clearPasswordRecovery = () => setPasswordRecovery(false)
+
   const logout = async () => {
     try {
       await api.post('/api/auth/logout')
@@ -325,6 +345,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         logout,
         refreshUser,
         setUserLocal: setUser,
+        passwordRecovery,
+        completeSupabasePasswordReset,
+        clearPasswordRecovery,
       }}
     >
       {children}

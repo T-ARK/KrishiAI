@@ -1029,6 +1029,7 @@ def test_production_headers_https_cors_and_minimal_health(client, monkeypatch):
     assert "strict-transport-security" in https_req.headers
     csp = https_req.headers.get("content-security-policy", "")
     assert "script-src 'self'" in csp
+    assert "https://api.github.com" in csp
     assert "object-src 'none'" in csp
     assert "frame-ancestors 'none'" in csp
 
@@ -1103,8 +1104,13 @@ def test_alembic_migrations_and_rls_sql_present(tmp_path, monkeypatch):
         "knowledge_chunks",
         "password_reset_tokens",
         "revoked_tokens",
+        "alembic_version",
     ):
         assert f"public.{tbl} ENABLE ROW LEVEL SECURITY" in rls_sql
+    assert "CREATE POLICY knowledge_chunks_auth_read" in rls_sql
+    assert "CREATE POLICY knowledge_chunks_public_read" not in rls_sql
+    assert "CREATE POLICY plant_images_owner_select" in rls_sql
+    assert "private.cleanup_expired_security_artifacts" in rls_sql
 
     mig_db = tmp_path / "alembic_test.db"
     settings = config.get_settings()
@@ -1118,6 +1124,8 @@ def test_alembic_migrations_and_rls_sql_present(tmp_path, monkeypatch):
     inspector = inspect(engine)
     assert "auth_user_id" in {c["name"] for c in inspector.get_columns("farms")}
     assert "auth_user_id" in {c["name"] for c in inspector.get_columns("messages")}
+    user_cols = {c["name"]: c for c in inspector.get_columns("users")}
+    assert user_cols["password_hash"]["nullable"] is True
     assert "ALTER TABLE public.messages ALTER COLUMN image_path TYPE TEXT" in rls_sql
     assert "ALTER TABLE public.disease_analyses ALTER COLUMN image_url TYPE TEXT" in rls_sql
 
@@ -1136,9 +1144,20 @@ def test_alembic_migrations_and_rls_sql_present(tmp_path, monkeypatch):
 
     with legacy_engine.connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "002_rls_and_auth_user_id"
+            "003_senior_db_hardening"
         )
     assert "auth_user_id" in {c["name"] for c in inspect(legacy_engine).get_columns("farms")}
+
+    command.downgrade(legacy_cfg, "002_rls_and_auth_user_id")
+    with legacy_engine.connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
+            "002_rls_and_auth_user_id"
+        )
+    command.upgrade(legacy_cfg, "head")
+    with legacy_engine.connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
+            "003_senior_db_hardening"
+        )
 
 
 def test_legacy_db_schema_sync_text_urls_and_supabase_local_fallback_signing(tmp_path):
@@ -1246,3 +1265,123 @@ def test_legacy_db_schema_sync_text_urls_and_supabase_local_fallback_signing(tmp
     assert msg_out.image_path is not None
     assert msg_out.image_path.startswith(local_path + "?uid=42&exp=")
     assert "&sig=" in msg_out.image_path
+
+
+def test_senior_supabase_and_database_hardening(tmp_path, monkeypatch):
+    import httpx
+    from sqlalchemy import create_engine, inspect, text
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core import config
+    from app.core.database import (
+        Base,
+        build_connect_args,
+        ensure_schema_columns,
+        normalize_database_url,
+    )
+    from app.core.security import verify_password
+    from app.models.models import MarketPrice
+    from app.services import market_service, supabase_rest
+
+    settings = config.get_settings()
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(settings, "SUPABASE_PUBLISHABLE_KEY", "sb_publishable_demo_123")
+
+    # 1. Supabase headers never send sb_publishable_* as Bearer JWT
+    anon_hdrs = supabase_rest._headers()
+    assert anon_hdrs["apikey"] == "sb_publishable_demo_123"
+    assert "Authorization" not in anon_hdrs
+    auth_hdrs = supabase_rest._headers(token="eyJhbGciOiJFUzI1NiJ9.payload.sig")
+    assert auth_hdrs["Authorization"] == "Bearer eyJhbGciOiJFUzI1NiJ9.payload.sig"
+
+    # 2. Safe column projection on public.users excludes password_hash
+    captured_select: list[str] = []
+
+    def users_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/rest/v1/users":
+            captured_select.append(request.url.params.get("select", ""))
+            return httpx.Response(200, json=[])
+        return httpx.Response(404)
+
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(supabase_rest, "_CLIENT", httpx.Client(transport=httpx.MockTransport(users_handler)))
+    supabase_rest.sb_select_one("users", "user-jwt", {"auth_user_id": "eq.123"})
+    assert captured_select == [supabase_rest.SAFE_USER_SELECT_COLUMNS]
+    assert "password_hash" not in supabase_rest.SAFE_USER_SELECT_COLUMNS
+
+    # 3. verify_password cleanly handles NULL password_hash (Supabase Auth accounts)
+    assert verify_password("StrongPass123", None) is False
+
+    # 4. PostgreSQL / Supavisor URL & prepared statement normalization
+    tx_url = "postgres://postgres.proj:secret@aws-0-ap-northeast-2.pooler.supabase.com:6543/postgres?pgbouncer=true"
+    norm_tx = normalize_database_url(tx_url)
+    assert norm_tx.startswith("postgresql+psycopg://")
+    assert "pgbouncer=" not in norm_tx
+    assert "sslmode=require" in norm_tx
+    assert build_connect_args(tx_url).get("prepare_threshold") is None
+
+    session_url = "postgresql://postgres.proj:secret@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres"
+    norm_sess = normalize_database_url(session_url)
+    assert "sslmode=require" in norm_sess
+    assert "prepare_threshold" not in build_connect_args(session_url)
+
+    # 5. ensure_schema_columns avoids duplicate index when UNIQUE(auth_user_id) already exists
+    uniq_db = tmp_path / "unique_auth.db"
+    u_eng = create_engine(f"sqlite:///{uniq_db}", connect_args={"check_same_thread": False})
+    with u_eng.begin() as conn:
+        conn.execute(text("CREATE TABLE users (id INTEGER PRIMARY KEY, auth_user_id VARCHAR(36) UNIQUE)"))
+    ensure_schema_columns(u_eng)
+    u_indexes = {idx["name"] for idx in inspect(u_eng).get_indexes("users")}
+    assert "ix_users_auth_user_id" not in u_indexes
+
+    # 6. MarketPrice batch deduplication + upsert idempotency
+    mkt_db = tmp_path / "market_upsert.db"
+    m_eng = create_engine(f"sqlite:///{mkt_db}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=m_eng)
+    MSession = sessionmaker(bind=m_eng)
+    with MSession() as db:
+        first_batch = [
+            {
+                "commodity": "Wheat",
+                "variety": "Lokwan",
+                "market": "Khanna",
+                "district": "Ludhiana",
+                "state": "Punjab",
+                "min_price": "2200",
+                "max_price": "2400",
+                "modal_price": "2310",
+                "arrival_date": "20/04/2026",
+            },
+            {
+                "commodity": "Wheat",
+                "variety": "Lokwan",
+                "market": "Khanna",
+                "district": "Ludhiana",
+                "state": "Punjab",
+                "min_price": "2250",
+                "max_price": "2450",
+                "modal_price": "2350",
+                "arrival_date": "20/04/2026",
+            },
+        ]
+        saved1 = market_service.upsert_market_price_records(db, first_batch)
+        assert len(saved1) == 1
+        assert saved1[0].modal_price == 2350.0
+
+        second_batch = [
+            {
+                "commodity": "Wheat",
+                "variety": "Lokwan",
+                "market": "Khanna",
+                "district": "Ludhiana",
+                "state": "Punjab",
+                "min_price": "2280",
+                "max_price": "2490",
+                "modal_price": "2390",
+                "arrival_date": "20/04/2026",
+            }
+        ]
+        saved2 = market_service.upsert_market_price_records(db, second_batch)
+        assert len(saved2) == 1
+        assert db.query(MarketPrice).count() == 1
+        assert db.query(MarketPrice).first().modal_price == 2390.0

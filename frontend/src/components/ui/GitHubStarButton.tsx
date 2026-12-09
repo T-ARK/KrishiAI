@@ -2,14 +2,15 @@
 From Uiverse.io by elijahgummer - https://uiverse.io/elijahgummer/unlucky-rattlesnake-65
 MIT License, Copyright (c) elijahgummer (Elijah W Gummer)
 */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
-const DEFAULT_GITHUB_URL = 'https://github.com/krishiai/krishiai'
+const DEFAULT_GITHUB_URL = 'https://github.com/T-ARK/KrishiAI'
+const _STAR_CACHE = new Map<string, number>()
 
 function sanitizeGitHubHref(href: string): string {
   try {
     const parsed = new URL(href.trim())
-    if (parsed.protocol === 'https:') {
+    if (parsed.protocol === 'https:' && parsed.hostname === 'github.com') {
       return parsed.toString()
     }
   } catch {
@@ -18,13 +19,54 @@ function sanitizeGitHubHref(href: string): string {
   return DEFAULT_GITHUB_URL
 }
 
+function extractGitHubRepo(safeHref: string): string | null {
+  try {
+    const parsed = new URL(safeHref)
+    const parts = parsed.pathname.split('/').filter(Boolean)
+    if (parts.length >= 2) {
+      return `${parts[0]}/${parts[1]}`
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return null
+}
+
 export function GitHubStarButton({
   href = DEFAULT_GITHUB_URL,
 }: {
   href?: string
 }) {
-  const [starred, setStarred] = useState(false)
   const safeHref = sanitizeGitHubHref(href)
+  const repo = extractGitHubRepo(safeHref)
+  const [starred, setStarred] = useState(false)
+  const [starCount, setStarCount] = useState<number | null>(() =>
+    repo && _STAR_CACHE.has(repo) ? (_STAR_CACHE.get(repo) ?? null) : null,
+  )
+
+  useEffect(() => {
+    if (!repo) return
+    if (_STAR_CACHE.has(repo)) {
+      setStarCount(_STAR_CACHE.get(repo) ?? null)
+      return
+    }
+    const controller = new AbortController()
+    fetch(`https://api.github.com/repos/${repo}`, {
+      headers: { Accept: 'application/vnd.github+json' },
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && typeof data.stargazers_count === 'number') {
+          _STAR_CACHE.set(repo, data.stargazers_count)
+          setStarCount(data.stargazers_count)
+        }
+      })
+      .catch(() => {
+        // Silently degrade when GitHub API is offline or rate-limited
+      })
+    return () => controller.abort()
+  }, [repo])
 
   const handleClick = () => {
     setStarred((prev) => !prev)
@@ -36,7 +78,7 @@ export function GitHubStarButton({
       target="_blank"
       rel="noopener noreferrer"
       onClick={handleClick}
-      aria-label="Star on GitHub"
+      aria-label="Star T-ARK/KrishiAI on GitHub"
       className="items-center justify-center whitespace-nowrap rounded-md text-[11px] font-medium transition-transform duration-200 ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 group relative animate-rainbow cursor-pointer border-0 bg-[linear-gradient(#111827,#111827),linear-gradient(#111827_50%,rgba(17,24,39,0.6)_80%,rgba(0,0,0,0)),linear-gradient(90deg,hsl(0,100%,63%),hsl(90,100%,63%),hsl(210,100%,63%),hsl(195,100%,63%),hsl(270,100%,63%))] bg-[length:200%] [background-clip:padding-box,border-box,border-box] [background-origin:border-box] [border:calc(0.08*1rem)_solid_transparent] before:absolute before:bottom-[-20%] before:left-1/2 before:z-[0] before:h-[20%] before:w-[60%] before:-translate-x-1/2 before:animate-rainbow before:bg-[linear-gradient(90deg,hsl(0,100%,63%),hsl(90,100%,63%),hsl(210,100%,63%),hsl(195,100%,63%),hsl(270,100%,63%))] before:[filter:blur(calc(0.5*1rem))] dark:bg-[linear-gradient(#121213,#121213),linear-gradient(#121213_50%,rgba(18,18,19,0.6)_80%,rgba(18,18,19,0)),linear-gradient(90deg,hsl(0,100%,63%),hsl(90,100%,63%),hsl(210,100%,63%),hsl(195,100%,63%),hsl(270,100%,63%))] hover:scale-105 active:scale-95 h-7 px-2 py-1 inline-flex shrink-0"
     >
       <div className="relative z-10 flex items-center">
@@ -48,7 +90,7 @@ export function GitHubStarButton({
         </svg>
         <span className="ml-1 hidden px-0.5 text-[11px] text-white sm:inline">Star on GitHub</span>
       </div>
-      <div className="relative z-10 ml-1 flex items-center gap-0.5 text-[11px] md:flex">
+      <div className="relative z-10 ml-1 flex items-center gap-0.5 text-[11px] text-white md:flex">
         <svg
           className={`size-3 transition-all duration-200 group-hover:text-yellow-300 ${
             starred ? 'text-yellow-300' : 'text-gray-400'
@@ -65,6 +107,11 @@ export function GitHubStarButton({
             fillRule="evenodd"
           />
         </svg>
+        {starCount !== null && (
+          <span className="ml-0.5 font-mono text-[10px] font-semibold text-white/90 tabular-nums">
+            {starCount.toLocaleString()}
+          </span>
+        )}
       </div>
     </a>
   )

@@ -6,12 +6,12 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from app.core.config import get_settings
-from app.core.database import Base
+from app.core.database import Base, build_connect_args, normalize_database_url
 import app.models  # noqa: F401 - ensures all ORM tables register on Base.metadata
 
 config = context.config
 settings = get_settings()
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
+config.set_main_option("sqlalchemy.url", normalize_database_url(settings.DATABASE_URL).replace("%", "%%"))
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
@@ -32,10 +32,15 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    raw_url = config.get_main_option("sqlalchemy.url") or settings.DATABASE_URL
+    normalized_url = normalize_database_url(raw_url)
+    section = dict(config.get_section(config.config_ini_section, {}))
+    section["sqlalchemy.url"] = normalized_url.replace("%", "%%")
     connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
+        section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=build_connect_args(raw_url),
     )
     with connectable.connect() as connection:
         context.configure(
