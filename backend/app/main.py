@@ -157,6 +157,15 @@ async def lifespan(app: FastAPI):
     with SessionLocal() as db:
         seed_knowledge_base(db)
 
+    logger.info(
+        "KrishiAI startup complete: env=%s postgres=%s supabase=%s managed_cloud=%s static_frontend=%s",
+        active_settings.APP_ENV,
+        active_settings.is_postgres,
+        active_settings.is_supabase_enabled,
+        active_settings.is_managed_cloud_runtime,
+        bool(active_settings.resolved_static_frontend_dir),
+    )
+
     yield
 
 
@@ -393,6 +402,7 @@ if static_frontend_dir is not None:
 
         if (
             full_path
+            and full_path != "index.html"
             and candidate.is_file()
             and candidate.is_relative_to(base_resolved)
         ):
@@ -427,7 +437,11 @@ if static_frontend_dir is not None:
                 1,
             )
 
-        return HTMLResponse(content=html_content, status_code=200)
+        return HTMLResponse(
+            content=html_content,
+            status_code=200,
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
 
 
 def _error_payload(

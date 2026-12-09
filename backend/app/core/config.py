@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from ipaddress import ip_address, ip_network
+import os
 from pathlib import Path
 from typing import List
 
@@ -12,6 +13,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 ROOT_DIR = BASE_DIR.parent
 DEFAULT_DEV_CORS_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+DEFAULT_TRUSTED_PROXY_IPS = "127.0.0.1,::1"
+CLOUD_PRIVATE_PROXY_CIDRS = (
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "100.64.0.0/10",
+    "fc00::/7",
+)
 
 
 class Settings(BaseSettings):
@@ -24,7 +33,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
     CORS_ORIGINS: str = DEFAULT_DEV_CORS_ORIGINS
     RENDER_EXTERNAL_URL: str = ""
-    TRUSTED_PROXY_IPS: str = "127.0.0.1,::1"
+    TRUSTED_PROXY_IPS: str = DEFAULT_TRUSTED_PROXY_IPS
 
     DATABASE_URL: str = f"sqlite:///{(BASE_DIR / 'krishiai_local.db').as_posix()}"
     SUPABASE_URL: str = ""
@@ -93,6 +102,16 @@ class Settings(BaseSettings):
     def is_supabase_enabled(self) -> bool:
         return bool(self.SUPABASE_URL.strip() and self.SUPABASE_PUBLISHABLE_KEY.strip())
 
+    @property
+    def is_managed_cloud_runtime(self) -> bool:
+        return bool(
+            self.RENDER_EXTERNAL_URL.strip()
+            or os.getenv("RENDER")
+            or os.getenv("K_SERVICE")
+            or os.getenv("FLY_APP_NAME")
+            or os.getenv("RAILWAY_ENVIRONMENT")
+        )
+
     def is_trusted_proxy(self, host: str) -> bool:
         if not host:
             return False
@@ -100,10 +119,10 @@ class Settings(BaseSettings):
             address = ip_address(host)
         except ValueError:
             return False
-        for raw_entry in self.TRUSTED_PROXY_IPS.split(","):
-            entry = raw_entry.strip()
-            if not entry:
-                continue
+        entries = [raw.strip() for raw in self.TRUSTED_PROXY_IPS.split(",") if raw.strip()]
+        if self.TRUSTED_PROXY_IPS.strip() == DEFAULT_TRUSTED_PROXY_IPS and self.is_managed_cloud_runtime:
+            entries.extend(CLOUD_PRIVATE_PROXY_CIDRS)
+        for entry in entries:
             try:
                 network = ip_network(entry if "/" in entry else f"{entry}/{address.max_prefixlen}", strict=False)
                 if address in network:

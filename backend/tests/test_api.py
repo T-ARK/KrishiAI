@@ -1020,6 +1020,16 @@ def test_production_headers_https_cors_and_minimal_health(client, monkeypatch):
     spoofed_https = client.get("/api/locations", headers={"x-forwarded-proto": "https"}, follow_redirects=False)
     assert spoofed_https.status_code == 307
 
+    # Default trusted proxies reject private VPC IPs outside managed PaaS; managed PaaS trusts private ingress CIDRs
+    default_cfg = config.Settings(APP_ENV="production", SECRET_KEY="x" * 40)
+    assert default_cfg.is_trusted_proxy("10.1.2.3") is False
+    assert default_cfg.is_trusted_proxy("203.0.113.5") is False
+    monkeypatch.setenv("RENDER", "true")
+    assert default_cfg.is_trusted_proxy("10.1.2.3") is True
+    assert default_cfg.is_trusted_proxy("100.64.10.2") is True
+    assert default_cfg.is_trusted_proxy("203.0.113.5") is False
+    monkeypatch.delenv("RENDER", raising=False)
+
     from fastapi.testclient import TestClient
     from app.main import app
 
