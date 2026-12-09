@@ -32,6 +32,52 @@ from app.services.rag_service import seed_knowledge_base
 settings = get_settings()
 logger = logging.getLogger(__name__)
 
+LEGACY_SCHEMA_TABLES = {
+    "users",
+    "farmer_profiles",
+    "farms",
+    "crops",
+    "conversations",
+    "messages",
+    "disease_analyses",
+    "weather_records",
+    "farming_alerts",
+    "crop_recommendations",
+    "soil_records",
+    "market_prices",
+    "farming_activities",
+    "knowledge_chunks",
+    "password_reset_tokens",
+    "revoked_tokens",
+}
+
+
+def _upgrade_database_schema(cfg, database_engine=engine) -> None:
+    from alembic import command
+
+    inspector = inspect(database_engine)
+    schema = "public" if database_engine.dialect.name == "postgresql" else None
+    existing_tables = set(inspector.get_table_names(schema=schema))
+    has_alembic_version = inspector.has_table("alembic_version", schema=schema)
+    existing_app_tables = LEGACY_SCHEMA_TABLES.intersection(existing_tables)
+
+    if not has_alembic_version and existing_app_tables:
+        missing_tables = LEGACY_SCHEMA_TABLES - existing_tables
+        if missing_tables:
+            raise RuntimeError(
+                "Existing KrishiAI database schema is incomplete. "
+                f"Missing tables: {sorted(missing_tables)}. "
+                "Alembic migration was not stamped."
+            )
+
+        logger.warning(
+            "Existing KrishiAI tables detected without Alembic version history. "
+            "Recording the initial migration as applied before upgrading."
+        )
+        command.stamp(cfg, "001_initial_schema")
+
+    command.upgrade(cfg, "head")
+
 
 def _build_csp_header(active_settings) -> str:
     """Build strict Content-Security-Policy header for SPA + FastAPI deployment."""
@@ -86,7 +132,6 @@ async def lifespan(app: FastAPI):
     _ = active_settings.cors_origins_list
 
     if active_settings.is_postgres:
-        from alembic import command
         from alembic.config import Config
 
         backend_dir = Path(__file__).resolve().parent.parent
@@ -97,65 +142,7 @@ async def lifespan(app: FastAPI):
             active_settings.DATABASE_URL.replace("%", "%%"),
         )
 
-        # Tables expected in the existing KrishiAI Supabase database.
-        expected_tables = {
-            "users",
-            "farmer_profiles",
-            "farms",
-            "crops",
-            "conversations",
-            "messages",
-            "disease_analyses",
-            "weather_records",
-            "farming_alerts",
-            "crop_recommendations",
-            "soil_records",
-            "market_prices",
-            "farming_activities",
-            "knowledge_chunks",
-            "password_reset_tokens",
-            "revoked_tokens",
-        }
-
-        inspector = inspect(engine)
-
-        existing_tables = set(
-            inspector.get_table_names(schema="public")
-        )
-
-        has_alembic_version = inspector.has_table(
-            "alembic_version",
-            schema="public",
-        )
-
-        existing_app_tables = expected_tables.intersection(existing_tables)
-
-        if (
-            active_settings.is_supabase_enabled
-            and not has_alembic_version
-            and existing_app_tables
-        ):
-            missing_tables = expected_tables - existing_tables
-
-            if missing_tables:
-                raise RuntimeError(
-                    "Existing Supabase database schema is incomplete. "
-                    f"Missing tables: {sorted(missing_tables)}. "
-                    "Alembic migration was not stamped."
-                )
-
-            logger.warning(
-                "Existing KrishiAI Supabase tables detected without "
-                "Alembic version history. Recording the initial "
-                "migration as applied without recreating tables."
-            )
-
-            command.stamp(cfg, "head")
-
-        else:
-            # Normal migration process for new databases and
-            # databases that already have Alembic migration history.
-            command.upgrade(cfg, "head")
+        _upgrade_database_schema(cfg)
 
         if active_settings.is_supabase_enabled:
             verify_supabase_rls()

@@ -1080,8 +1080,9 @@ def test_alembic_migrations_and_rls_sql_present(tmp_path, monkeypatch):
     from pathlib import Path
     from alembic import command
     from alembic.config import Config
-    from sqlalchemy import create_engine, inspect
+    from sqlalchemy import create_engine, inspect, text
     from app.core import config
+    from app.main import _upgrade_database_schema
 
     backend_dir = Path(__file__).resolve().parent.parent
     rls_sql = (backend_dir / "supabase" / "rls_policies.sql").read_text(encoding="utf-8")
@@ -1119,6 +1120,25 @@ def test_alembic_migrations_and_rls_sql_present(tmp_path, monkeypatch):
     assert "auth_user_id" in {c["name"] for c in inspector.get_columns("messages")}
     assert "ALTER TABLE public.messages ALTER COLUMN image_path TYPE TEXT" in rls_sql
     assert "ALTER TABLE public.disease_analyses ALTER COLUMN image_url TYPE TEXT" in rls_sql
+
+    legacy_db = tmp_path / "legacy_alembic_test.db"
+    legacy_url = f"sqlite:///{legacy_db}"
+    legacy_cfg = Config(str(backend_dir / "alembic.ini"))
+    legacy_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+    legacy_cfg.set_main_option("sqlalchemy.url", legacy_url)
+    monkeypatch.setattr(settings, "DATABASE_URL", legacy_url)
+    command.upgrade(legacy_cfg, "001_initial_schema")
+    legacy_engine = create_engine(legacy_url)
+    with legacy_engine.begin() as connection:
+        connection.execute(text("DROP TABLE alembic_version"))
+
+    _upgrade_database_schema(legacy_cfg, legacy_engine)
+
+    with legacy_engine.connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
+            "002_rls_and_auth_user_id"
+        )
+    assert "auth_user_id" in {c["name"] for c in inspect(legacy_engine).get_columns("farms")}
 
 
 def test_legacy_db_schema_sync_text_urls_and_supabase_local_fallback_signing(tmp_path):
