@@ -7,18 +7,28 @@ import { GitHubStarButton } from '@/components/ui/GitHubStarButton'
 import { ThemeToggleSwitch } from '@/components/ui/ThemeToggleSwitch'
 import { LanguageSelector } from '@/components/layout/LanguageSelector'
 import { api } from '@/lib/api'
-import { useAuth } from '@/lib/auth'
+import { EmailNotConfirmedError, useAuth } from '@/lib/auth'
 import { SUPPORTED_LANGUAGE_OPTIONS, useI18n, type LanguageCode } from '@/lib/i18n'
 import { useIndianLocations } from '@/lib/locations'
 
-type AuthMode = 'login' | 'register' | 'forgot'
+type AuthMode = 'login' | 'register' | 'verify_otp' | 'forgot'
 
 export function AuthPage() {
   const [searchParams] = useSearchParams()
   const initialMode = (searchParams.get('mode') === 'register' ? 'register' : 'login') as AuthMode
   const [mode, setMode] = useState<AuthMode>(initialMode)
 
-  const { login, register, requestPasswordReset, passwordRecovery, completeSupabasePasswordReset, clearPasswordRecovery } = useAuth()
+  const {
+    user,
+    login,
+    register,
+    verifyEmailOtp,
+    resendSignupOtp,
+    requestPasswordReset,
+    passwordRecovery,
+    completeSupabasePasswordReset,
+    clearPasswordRecovery,
+  } = useAuth()
   const { t, language, setLanguage } = useI18n()
   const states = useIndianLocations()
   const navigate = useNavigate()
@@ -37,11 +47,34 @@ export function AuthPage() {
 
   const [resetToken, setResetToken] = useState('')
   const [newPassword, setNewPassword] = useState('')
+  const [otpCode, setOtpCode] = useState('')
+  const [resendingOtp, setResendingOtp] = useState(false)
   const [resetStage, setResetStage] = useState<'request' | 'confirm'>('request')
 
   const [error, setError] = useState<string | null>(null)
   const [infoMsg, setInfoMsg] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    const hashStr = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : ''
+    const hashParams = new URLSearchParams(hashStr)
+    const errDesc = hashParams.get('error_description') || searchParams.get('error_description')
+    const errCode = hashParams.get('error_code') || searchParams.get('error_code')
+    if (errDesc || errCode) {
+      const cleanMsg = errDesc ? errDesc.replace(/\+/g, ' ') : 'Verification link expired or invalid.'
+      setError(`${cleanMsg} You can request a fresh verification code below or use Forgot Password.`)
+      if (errCode === 'otp_expired') {
+        setMode('verify_otp')
+      }
+      window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    }
+  }, [searchParams])
+
+  useEffect(() => {
+    if (user && !passwordRecovery) {
+      navigate(user.is_onboarded ? '/dashboard' : '/onboarding', { replace: true })
+    }
+  }, [user, passwordRecovery, navigate])
 
   useEffect(() => {
     if (passwordRecovery) {
@@ -94,13 +127,20 @@ export function AuthPage() {
         if (regRes.requiresConfirmation) {
           setInfoMsg(
             regRes.message ||
-              'Account created! Please confirm your email address in your inbox before signing in.',
+              'Account created! Enter the 6-digit verification code sent to your inbox.',
           )
+          if (regRes.email) {
+            setEmail(regRes.email)
+          }
           setPassword('')
-          setMode('login')
+          setOtpCode('')
+          setMode('verify_otp')
         } else if (regRes.user) {
           navigate(regRes.user.is_onboarded ? '/dashboard' : '/onboarding')
         }
+      } else if (mode === 'verify_otp') {
+        const verifiedUser = await verifyEmailOtp(email, otpCode)
+        navigate(verifiedUser.is_onboarded ? '/dashboard' : '/onboarding')
       } else if (mode === 'forgot') {
         if (resetStage === 'request') {
           const res = await requestPasswordReset(email)
@@ -138,9 +178,35 @@ export function AuthPage() {
         }
       }
     } catch (err: any) {
-      setError(err?.message || 'Authentication failed.')
+      if (err instanceof EmailNotConfirmedError) {
+        setEmail(err.email)
+        setOtpCode('')
+        setError(null)
+        setInfoMsg(err.message)
+        setMode('verify_otp')
+      } else {
+        setError(err?.message || 'Authentication failed.')
+      }
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  const handleResendOtp = async () => {
+    if (!email.trim()) {
+      setError('Enter your email address first to resend the verification code.')
+      return
+    }
+    setError(null)
+    setInfoMsg(null)
+    setResendingOtp(true)
+    try {
+      const msg = await resendSignupOtp(email)
+      setInfoMsg(msg)
+    } catch (err: any) {
+      setError(err?.message || 'Could not resend verification code.')
+    } finally {
+      setResendingOtp(false)
     }
   }
 
@@ -172,14 +238,18 @@ export function AuthPage() {
               ? t('auth.loginTitle')
               : mode === 'register'
                 ? t('auth.registerTitle')
-                : t('auth.forgotTitle')}
+                : mode === 'verify_otp'
+                  ? 'Verify Your Email'
+                  : t('auth.forgotTitle')}
           </h1>
           <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
             {mode === 'login'
               ? t('auth.loginSubtitle')
               : mode === 'register'
                 ? t('auth.registerSubtitle')
-                : t('auth.forgotSubtitle')}
+                : mode === 'verify_otp'
+                  ? 'Enter the 6-digit verification code sent to your inbox to activate your account.'
+                  : t('auth.forgotSubtitle')}
           </p>
 
           {error && (
@@ -241,7 +311,7 @@ export function AuthPage() {
               </div>
             )}
 
-            {mode !== 'forgot' && (
+            {mode !== 'forgot' && mode !== 'verify_otp' && (
               <div>
                 <label
                   htmlFor="auth-password"
@@ -367,6 +437,38 @@ export function AuthPage() {
               </>
             )}
 
+            {mode === 'verify_otp' && (
+              <div>
+                <label
+                  htmlFor="auth-otp-code"
+                  className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Verification Code (6-digit OTP)
+                </label>
+                <Input
+                  id="auth-otp-code"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  required
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value)}
+                  placeholder="123456"
+                />
+                <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>Check spam/promotions if not in inbox.</span>
+                  <button
+                    type="button"
+                    disabled={resendingOtp}
+                    onClick={handleResendOtp}
+                    className="font-semibold text-[#166534] hover:underline disabled:opacity-50 dark:text-[#84CC16]"
+                  >
+                    {resendingOtp ? 'Sending...' : 'Resend code'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <Button type="submit" className="w-full" size="lg" disabled={submitting}>
               {submitting
                 ? t('common.loading')
@@ -374,9 +476,11 @@ export function AuthPage() {
                   ? t('auth.loginBtn')
                   : mode === 'register'
                     ? t('auth.registerBtn')
-                    : resetStage === 'request'
-                      ? t('auth.sendResetBtn')
-                      : t('auth.confirmResetBtn')}
+                    : mode === 'verify_otp'
+                      ? 'Verify Code & Continue'
+                      : resetStage === 'request'
+                        ? t('auth.sendResetBtn')
+                        : t('auth.confirmResetBtn')}
             </Button>
           </form>
 
@@ -392,6 +496,17 @@ export function AuthPage() {
                   className="hover:text-[#166534] dark:hover:text-[#84CC16]"
                 >
                   {t('auth.forgotLink')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null)
+                    setInfoMsg(null)
+                    setMode('verify_otp')
+                  }}
+                  className="hover:text-[#166534] dark:hover:text-[#84CC16]"
+                >
+                  Have a verification code? Verify email
                 </button>
                 <button
                   type="button"
@@ -416,6 +531,20 @@ export function AuthPage() {
                 className="font-semibold text-[#166534] dark:text-[#84CC16]"
               >
                 {t('auth.haveAccount')}
+              </button>
+            )}
+
+            {mode === 'verify_otp' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null)
+                  setInfoMsg(null)
+                  setMode('login')
+                }}
+                className="font-semibold text-[#166534] dark:text-[#84CC16]"
+              >
+                {t('auth.backToLogin')}
               </button>
             )}
 

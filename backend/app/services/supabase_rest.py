@@ -135,6 +135,17 @@ def sb_sign_in_password(identifier: str, password: str) -> Optional[dict[str, An
         )
         if resp.status_code == 200:
             return resp.json()
+        if resp.status_code == 400:
+            body = resp.json() or {}
+            err_code = str(body.get("error_code") or "").lower()
+            err_msg = str(body.get("msg") or body.get("error_description") or "").lower()
+            if err_code == "email_not_confirmed" or "email not confirmed" in err_msg:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Email not confirmed. Please enter the verification code sent to your inbox before signing in.",
+                )
+    except HTTPException:
+        raise
     except Exception:
         return None
     return None

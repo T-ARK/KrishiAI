@@ -1267,7 +1267,7 @@ def test_legacy_db_schema_sync_text_urls_and_supabase_local_fallback_signing(tmp
     assert "&sig=" in msg_out.image_path
 
 
-def test_senior_supabase_and_database_hardening(tmp_path, monkeypatch):
+def test_senior_supabase_and_database_hardening(client, tmp_path, monkeypatch):
     import httpx
     from sqlalchemy import create_engine, inspect, text
     from sqlalchemy.orm import sessionmaker
@@ -1311,6 +1311,23 @@ def test_senior_supabase_and_database_hardening(tmp_path, monkeypatch):
 
     # 3. verify_password cleanly handles NULL password_hash (Supabase Auth accounts)
     assert verify_password("StrongPass123", None) is False
+
+    # 3b. sb_sign_in_password surfaces clear 403 when Supabase returns email_not_confirmed
+    def unconfirmed_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth/v1/token":
+            return httpx.Response(
+                400,
+                json={"code": 400, "error_code": "email_not_confirmed", "msg": "Email not confirmed"},
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr(supabase_rest, "_CLIENT", httpx.Client(transport=httpx.MockTransport(unconfirmed_handler)))
+    unconf_res = client.post(
+        "/api/auth/login",
+        json={"email": "pending@example.com", "password": "StrongPassword123"},
+    )
+    assert unconf_res.status_code == 403
+    assert "not confirmed" in unconf_res.json()["detail"].lower()
 
     # 4. PostgreSQL / Supavisor URL & prepared statement normalization
     tx_url = "postgres://postgres.proj:secret@aws-0-ap-northeast-2.pooler.supabase.com:6543/postgres?pgbouncer=true"

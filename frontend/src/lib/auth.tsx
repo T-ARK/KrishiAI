@@ -30,7 +30,17 @@ interface AuthResponse {
 export interface RegisterResult {
   user: User | null
   requiresConfirmation: boolean
+  email?: string
   message?: string
+}
+
+export class EmailNotConfirmedError extends Error {
+  email: string
+  constructor(message: string, email: string) {
+    super(message)
+    this.name = 'EmailNotConfirmedError'
+    this.email = email
+  }
 }
 
 export interface PasswordResetRequestResult {
@@ -52,6 +62,8 @@ interface AuthContextValue {
     district: string
     preferred_language: LanguageCode
   }) => Promise<RegisterResult>
+  verifyEmailOtp: (email: string, otpCode: string) => Promise<User>
+  resendSignupOtp: (email: string) => Promise<string>
   requestPasswordReset: (email: string) => Promise<PasswordResetRequestResult>
   logout: () => Promise<void>
   refreshUser: () => Promise<User | null>
@@ -154,6 +166,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               setUser(null)
             } else if (session?.access_token) {
               setToken(session.access_token)
+              if (event === 'SIGNED_IN') {
+                void refreshUser()
+              }
             }
           }).data.subscription
         : null
@@ -180,8 +195,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(synced)
         return synced
       }
-      if (error && /email not confirmed/i.test(error.message)) {
-        throw new Error(error.message)
+      if (
+        error &&
+        ((error as { code?: string }).code === 'email_not_confirmed' ||
+          /email not confirmed/i.test(error.message))
+      ) {
+        throw new EmailNotConfirmedError(
+          'Your email is not verified yet. Enter the verification code from your inbox below.',
+          cleanEmail,
+        )
       }
 
       // Fall back to direct backend authentication for accounts created during email rate limits
@@ -225,6 +247,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         email: cleanEmail,
         password: payload.password,
         options: {
+          emailRedirectTo: `${window.location.origin}/auth`,
           data: {
             name: payload.name.trim(),
             state: payload.state.trim(),
@@ -252,12 +275,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         throw new Error(error.message)
       }
+      // Supabase returns empty identities array (no error, no session, no email) if the email already exists
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        throw new Error(
+          'An account with this email already exists. Please sign in or use Forgot Password to reset your password.',
+        )
+      }
       if (!data.session?.access_token) {
         return {
           user: null,
           requiresConfirmation: true,
+          email: cleanEmail,
           message:
-            'Account created in Supabase. Please confirm the verification email sent to your inbox before signing in.',
+            'Account created! Enter the 6-digit verification code sent to your email (or click the verification link if your inbox received one).',
         }
       }
       setToken(data.session.access_token)
@@ -276,6 +306,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(res.user)
     setLanguage(chosenLanguage, { explicit: true })
     return { user: res.user, requiresConfirmation: false }
+  }
+
+  const verifyEmailOtp = async (email: string, otpCode: string): Promise<User> => {
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Supabase authentication is not configured.')
+    }
+    const cleanEmail = normalizeAuthEmail(email)
+    const cleanOtp = otpCode.replace(/\s+/g, '')
+    const { data, error } = await supabase.auth.verifyOtp({
+      email: cleanEmail,
+      token: cleanOtp,
+      type: 'email',
+    })
+    if (error || !data.session?.access_token) {
+      throw new Error(error?.message || 'Invalid or expired verification code.')
+    }
+    setToken(data.session.access_token)
+    const me = await api.get<User>('/api/auth/me')
+    const synced = await syncStickyLanguage(me)
+    setUser(synced)
+    return synced
+  }
+
+  const resendSignupOtp = async (email: string): Promise<string> => {
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Supabase authentication is not configured.')
+    }
+    const cleanEmail = normalizeAuthEmail(email)
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: cleanEmail,
+      options: {
+        emailRedirectTo: `${window.location.origin}/auth`,
+      },
+    })
+    if (error) {
+      if (isEmailRateLimitError(error.message)) {
+        throw new Error(
+          'Email rate limit reached on Supabase built-in mail. Wait a few minutes or configure Custom SMTP in Supabase.',
+        )
+      }
+      throw new Error(error.message)
+    }
+    return `A new verification code has been sent to ${cleanEmail}.`
   }
 
   const requestPasswordReset = async (email: string): Promise<PasswordResetRequestResult> => {
@@ -341,6 +415,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isAuthenticated: Boolean(user),
         login,
         register,
+        verifyEmailOtp,
+        resendSignupOtp,
         requestPasswordReset,
         logout,
         refreshUser,
