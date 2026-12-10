@@ -15,6 +15,7 @@
   - Enriches answers with farmer soil/crops, live Open-Meteo telemetry, ICAR crop dataset parameters, and OpenCV + Scikit-learn foliar screening on `/api/ai/chat/with-image`.
 - **AI Plant Doctor**:
   - Validates uploaded plant photos via Pillow, runs OpenCV HSV chlorosis/necrosis/fungal segmentation + calibrated Scikit-learn classifier (`ml/leaf_pathology_clf.joblib`), refines findings cleanly with Groq/Gemini when enabled, and enforces KVK safety advisories.
+  - Pins `scikit-learn` to `1.9.1` to match the serialized classifier; retrain the artifact and update the pin together when changing versions.
 - **Live Weather & Soil Telemetry**:
   - Fetches live district conditions, 5-day forecasts, surface soil temperature (`0 cm`), topsoil volumetric moisture (`0–1 cm`), and FAO reference evapotranspiration (`ET₀`) from **Open-Meteo** (no API key required).
 - **Accurate Indian Growing Seasons & Soil Advisor**:
