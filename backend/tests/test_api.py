@@ -1,5 +1,7 @@
 """End-to-end backend tests for KrishiAI API, ML, security, and scientific safety."""
 
+from pathlib import Path
+
 from tests.conftest import make_test_leaf_image_bytes
 
 
@@ -1033,6 +1035,7 @@ def test_production_headers_https_cors_and_minimal_health(client, monkeypatch):
 
     # Production HTTPS redirect, HSTS, CSP, and minimal /health
     monkeypatch.setattr(settings, "APP_ENV", "production")
+    monkeypatch.setattr(settings, "SECRET_KEY", "x" * 40)
 
     http_req = client.get("/api/locations", headers={"x-forwarded-proto": "http"}, follow_redirects=False)
     assert http_req.status_code == 307
@@ -1079,6 +1082,7 @@ def test_production_headers_https_cors_and_minimal_health(client, monkeypatch):
             "from app.main import app; assert app.docs_url is None and app.redoc_url is None and app.openapi_url is None",
         ],
         env=env,
+        cwd=Path(__file__).resolve().parents[1],
         capture_output=True,
         text=True,
         check=True,

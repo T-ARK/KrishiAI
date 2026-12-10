@@ -11,7 +11,8 @@ httpx>=0.28.0
 slowapi>=0.1.9
 pillow>=11.0.0
 numpy>=2.1.0
-scikit-learn>=1.6.0
+# Keep aligned with the serialized classifier in ml/leaf_pathology_clf.joblib.
+scikit-learn==1.9.1
 opencv-python-headless>=4.11.0
 pgvector>=0.3.6
 psycopg[binary]>=3.2.0
